@@ -20,7 +20,7 @@
 
 同步账号的 VMK 轮换、全量重新加密、旧快照保留及其他设备重新授权已实现，并通过 PHB110、独立 Node 和免费 SQLite DO 联调，见[主密钥轮换记录](android-key-rotation-results.md)。不更换网站 TOTP 密钥，也不改写独立离线副本。
 
-独立账号的 Chrome 只读扩展已完成，下一开发步骤为 Google 绑定与快捷登录，然后推进 NAS 主动备份。
+Android 已重整验证码首页、登录与解锁、导入、设置、备份和历史页面。新版 OnePlus 真机体验留待后续确认。[Android 界面预览与操作说明](../apps/android/README.md)
 
 - 系统便捷解锁入口及认证绑定封装已接入；PHB110 未设置安全锁屏，按用户选择暂缓真实强生物识别/设备凭据的启用、成功解锁、取消/后台/熄屏/重建和密钥失效验证。未配置时安全拒绝与密码解锁保留已通过，不把正向认证计为已验收。
 
@@ -33,7 +33,7 @@
 
 ## Google 和 NAS
 
-- Google 登录已接入服务端、Android 和 Chrome。下一步在指定 OnePlus 安装开发包，并使用 Google 测试项目与 Cloudflare 免费测试域名进行双端真实授权、解绑和回归。配置与验证范围见 [Google 验证记录](feasibility/google.md)。
+- Google 登录已接入服务端、Android 和 Chrome。真实联调已暂缓，恢复时使用指定 OnePlus、Google 测试项目和 Cloudflare 免费测试域名验证双端真实授权、解绑和回归。[Google 验证记录](feasibility/google.md)
 - NAS 专用 backup_reader 凭据的签发、撤销、轮换及只读接口；账号恢复时同步撤销旧备份凭据。
 - NAS 定时主动 HTTPS 拉取、固定版本下载、校验、原子落盘、互斥和保留策略、失败状态。此前只验证网络与样本拉取。
 

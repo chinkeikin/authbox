@@ -29,6 +29,7 @@ class ImportScreenTest {
             val filter = IntentFilter(Intent.ACTION_GET_CONTENT).apply { addCategory(Intent.CATEGORY_OPENABLE); addDataType("image/*") }
             val monitor = instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_OK, result), true)
             try {
+                fixture.openAddMenu()
                 compose.onNodeWithText("二维码图片").performClick()
                 compose.waitForIdle()
                 if (!fixture.state().unlocked) fixture.unlock()
@@ -54,6 +55,7 @@ class ImportScreenTest {
             fixture.unlock()
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val input = JSONObject(instrumentation.context.assets.open("import.json").bufferedReader().use { it.readText() })
+            fixture.openAddMenu()
             compose.onNodeWithText("粘贴二维码").performClick()
             compose.onNodeWithText("otpauth 或迁移 URI").performTextInput(input.getJSONArray("migration").getString(0))
             compose.onNodeWithText("加入导入预览").performClick()
@@ -61,7 +63,7 @@ class ImportScreenTest {
             compose.onNodeWithText("查看并确认导入").performClick()
             compose.onNodeWithText("确认保存导入").assertIsNotEnabled()
             compose.onNodeWithText("返回继续扫描").performClick()
-            compose.onNodeWithText("锁定").performClick()
+            compose.onNodeWithContentDescription("锁定").performClick()
             fixture.unlock()
             compose.onNodeWithText("查看并确认导入").assertDoesNotExist()
         }

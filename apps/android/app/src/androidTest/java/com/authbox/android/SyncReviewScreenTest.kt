@@ -50,6 +50,7 @@ class SyncReviewScreenTest {
                 saved.put("draft", draft)
             }
         }
+        compose.onNodeWithContentDescription("保险库菜单").performClick()
         compose.onNodeWithText("冲突与历史").performClick()
         return api
     }
@@ -77,6 +78,7 @@ class SyncReviewScreenTest {
             assertEquals(3L, fixture.state().revision); assertEquals(2, fixture.state().savedVersions.size)
             scroll("提交已确认内容"); compose.onNodeWithText("提交已确认内容").performClick()
             compose.waitUntil(10000) { !fixture.state().busy && fixture.state().revision == 4L && !fixture.state().pending }
+            compose.onNodeWithText("本机副本").performClick()
             scroll("删除保留副本 3"); compose.onNodeWithText("删除保留副本 3").performClick()
             compose.onNodeWithText("确认执行").assertIsNotEnabled(); compose.onNodeWithText("取消", useUnmergedTree = true).performClick()
             val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -97,6 +99,7 @@ class SyncReviewScreenTest {
     @Test fun historyPreviewCreatesANewVersionAndRestoresMissingAccount() {
         UiFixture(compose).use { fixture ->
             val api = setup(fixture, true)
+            compose.onNodeWithText("云端历史").performClick()
             compose.onNodeWithText("读取云端历史").performClick()
             compose.waitUntil(10000) { !fixture.state().busy && fixture.state().history != null }
             scroll("预览历史 1"); compose.onNodeWithText("预览历史 1").performClick(); decrypt(fixture)

@@ -134,15 +134,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
     private fun rows(entities: List<VaultEntity>): List<AccountRow> {
         val groups = entities.filter { it.type == "group" }.associate { it.id to it.payload.getString("name") }
+        val millis = System.currentTimeMillis()
         return entities.filter { it.type == "account" && it.payload.isNull("deletedAt") }.map {
-            val p = it.payload
-            AccountRow(it.id, p.getString("name").ifBlank { p.getString("issuer") }, p.getString("account"),
-                groups[p.optString("groupId")] ?: "未分组", VaultCrypto.totp(p), p.getBoolean("favorite"))
+            AccountRow.from(it, groups[it.payload.optString("groupId")] ?: "未分组", millis)
         }
     }
     fun tick() {
         val value = mutable.value
-        if (foreground && value.local.unlocked && !value.busy) mutable.value = value.copy(local = value.local.copy(rows = rows(value.local.entities)))
+        if (!foreground || !value.local.unlocked || value.busy) return
+        val next = refreshAccountRows(value.local.rows, value.local.entities, System.currentTimeMillis())
+        if (next !== value.local.rows) mutable.value = value.copy(local = value.local.copy(rows = next))
     }
     override fun onCleared() { foreground = false; CoroutineScope(Dispatchers.IO).launch { store.close() } }
 }

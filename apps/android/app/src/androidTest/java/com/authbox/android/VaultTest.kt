@@ -24,6 +24,15 @@ class VaultTest {
         assertEquals(VaultCrypto.totp(config, 59999), VaultCrypto.totp(config, 0))
         assertEquals(VaultCrypto.totp(config, 60000), VaultCrypto.totp(config.copy().put("period", 30), 30000))
         assertThrows(Exception::class.java) { VaultCrypto.totp(config, -1) }
+        val entry = VaultEntity("fixture", "account", VaultEditor.account("测试", "", "fixture", config.getString("secret"), digits = 8))
+        val initial = listOf(AccountRow.from(entry, "未分组", 59_000))
+        assertSame(initial, refreshAccountRows(initial, listOf(entry), 59_999))
+        assertFalse(initial.single().currentAt(60))
+        val refreshed = refreshAccountRows(initial, listOf(entry), 60_000)
+        assertTrue(refreshed.single().currentAt(60))
+        assertEquals(VaultCrypto.totp(entry.payload, 60_000), refreshed.single().code)
+        assertFalse(refreshed.single().currentAt(59))
+        assertEquals(initial, refreshAccountRows(refreshed, listOf(entry), 59_000))
     }
 
     @Test fun crossPlatformRoundTrip() {

@@ -55,7 +55,7 @@ class LocalProtectionTest {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
             fixture.context.getSharedPreferences("protection", 0).edit().putInt("background", 15).commit()
-            compose.onNodeWithTag("accounts").performScrollToNode(hasText("粘贴二维码"))
+            fixture.openAddMenu()
             compose.onNodeWithText("粘贴二维码").performClick()
             fixture.shell("input keyevent 3")
             compose.waitUntil(10000) { !fixture.resumed() }
@@ -67,8 +67,11 @@ class LocalProtectionTest {
     @Test fun settingsPersistAndClipboardClearsOnlyTheOriginalOwnedClip() {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
-            compose.onNodeWithText("账号与设备").performClick()
-            compose.onNodeWithText("后台锁定：立即").performClick(); compose.onNodeWithText("30 秒").performClick()
+            compose.onNodeWithContentDescription("账号与设备").performClick()
+            compose.onNodeWithTag("security").performScrollToNode(hasText("本机保护"))
+            compose.onNodeWithText("本机保护").performClick()
+            compose.onNodeWithText("后台锁定").performClick()
+            compose.onNode(hasText("30 秒") and hasAnyAncestor(isPopup())).performClick()
             assertEquals(30, ProtectionSettings(fixture.context).backgroundSeconds)
             val manager = fixture.context.getSystemService(ClipboardManager::class.java)
             val instrumentation = InstrumentationRegistry.getInstrumentation()

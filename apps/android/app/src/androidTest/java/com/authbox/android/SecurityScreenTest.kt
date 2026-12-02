@@ -12,7 +12,9 @@ class SecurityScreenTest {
     @Test fun passwordConfirmationAndRecoveryMaterialsClearOnBackground() {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
-            compose.onNodeWithText("账号与设备").performClick()
+            compose.onNodeWithContentDescription("账号与设备").performClick()
+            compose.onNodeWithTag("security").performScrollToNode(hasText("密码与恢复码"))
+            compose.onNodeWithText("密码与恢复码").performClick()
             compose.onNodeWithTag("security").performScrollToNode(hasText("修改平台登录密码"))
             compose.onNodeWithText("修改平台登录密码").performClick()
             compose.onNodeWithText("确认修改密码").assertIsNotEnabled()
@@ -37,7 +39,7 @@ class SecurityScreenTest {
     @Test fun recoveryRequiresExplicitRevocationConfirmation() {
         UiFixture(compose).use { fixture ->
             fixture.waitText("用账号恢复码恢复")
-            compose.onNodeWithText("用账号恢复码恢复").performClick()
+            compose.onNodeWithText("用账号恢复码恢复").performScrollTo().performClick()
             compose.onNodeWithText("账号恢复码 ABAC1").performScrollTo().performTextInput("ABAC1-AAAAAAAAAAAAAAAAAAAAAA")
             compose.onNodeWithText("恢复后的平台密码").performScrollTo().performTextInput("New recovery password")
             compose.onNodeWithText("再次输入恢复后的平台密码").performScrollTo().performTextInput("New recovery password")

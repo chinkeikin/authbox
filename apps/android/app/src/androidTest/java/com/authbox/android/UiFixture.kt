@@ -53,6 +53,11 @@ internal class UiFixture(private val compose: ComposeTestRule, withVault: Boolea
         instrumentation.runOnMainSync { monitor.addLifecycleCallback(callback) }
         instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
+    fun openAddMenu() {
+        compose.onNodeWithTag("accounts").performScrollToNode(hasTestTag("add-account"))
+        compose.onNodeWithTag("add-account").performClick()
+    }
+
     fun unlock() {
         compose.waitUntil(15000) { resumed() && !state().busy && state().deviceId != null }
         compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput(input.getString("password"))

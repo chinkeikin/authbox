@@ -13,12 +13,14 @@ class CameraFlowTest {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
             if (fixture.context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                fixture.openAddMenu()
                 compose.onNodeWithText("相机扫码").performClick()
                 compose.waitUntil(180000) { fixture.context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED }
                 compose.waitUntil(15000) { fixture.resumed() }
                 compose.waitForIdle()
                 if (!fixture.state().unlocked) fixture.unlock()
             }
+            fixture.openAddMenu()
             compose.onNodeWithText("相机扫码").performClick()
             compose.waitUntil(15000) { compose.onAllNodesWithText("相机已就绪，请对准二维码").fetchSemanticsNodes().isNotEmpty() ||
                 fixture.state().importPreview.rows.isNotEmpty() }

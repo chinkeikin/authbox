@@ -24,6 +24,7 @@ class BackupScreenTest {
             Intent().setDataAndType(backupUri(name), "application/vnd.authbox.backup+json").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)), true)
     }
     private fun chooseAndPreview(fixture: UiFixture, key: String) {
+        compose.onNodeWithText("文件恢复").performClick()
         val monitor = picker(Intent.ACTION_OPEN_DOCUMENT, "input")
         try {
             compose.onNodeWithTag("backup").performScrollToNode(hasText("选择加密备份文件"))
@@ -42,10 +43,11 @@ class BackupScreenTest {
         prepareBackupProvider()
         UiFixture(compose).use { fixture ->
             fixture.unlock()
-            compose.onNodeWithText("账号与设备").performClick()
+            compose.onNodeWithContentDescription("账号与设备").performClick()
             compose.onNodeWithTag("security").performScrollToNode(hasText("备份与保险库"))
             compose.onNodeWithText("备份与保险库").performClick()
-            compose.onAllNodesWithText("更换保险库密码").onFirst().performClick()
+            compose.onNodeWithTag("backup").performScrollToNode(hasText("更换保险库密码"))
+            compose.onNodeWithText("更换保险库密码").performClick()
             compose.onNodeWithText("新保险库密码").performTextInput("AuthBox UI new vault password")
             compose.onNodeWithText("再次输入新保险库密码").performTextInput("different")
             compose.onNodeWithText("确认更换保险库密码").assertIsNotEnabled()
@@ -54,6 +56,7 @@ class BackupScreenTest {
             compose.waitUntil(15000) { !fixture.state().busy && fixture.state().pending }
             val monitor = picker(Intent.ACTION_CREATE_DOCUMENT, "output")
             try {
+                compose.onNodeWithTag("backup").performScrollToNode(hasText("导出账号加密备份"))
                 compose.onNodeWithText("导出账号加密备份").performClick()
                 compose.waitUntil(15000) { fixture.backupState().message.contains("已导出并重新读取核对") }
             } finally { instrumentation.removeMonitor(monitor) }
@@ -82,11 +85,13 @@ class BackupScreenTest {
                 compose.onNodeWithTag("backup").performScrollToNode(hasText("确认保存离线副本"))
                 compose.onNodeWithText("确认保存离线副本").performClick()
                 compose.waitUntil(15000) { !fixture.backupState().busy && fixture.backupState().local.unlocked }
+                compose.onNodeWithText("离线副本").performClick()
                 compose.onNodeWithTag("backup").performScrollToNode(hasText("查看离线账号"))
                 compose.onNodeWithText("查看离线账号").performClick()
                 compose.onNodeWithTag("accounts").performScrollToNode(hasText("fixture@example.invalid"))
                 compose.onNodeWithText("fixture@example.invalid", useUnmergedTree = true).assertExists()
                 assertTrue(fixture.backupState().local.rows.single().code.matches(Regex("[0-9]{8}")))
+                compose.onNodeWithContentDescription("账号操作").performClick()
                 compose.onNodeWithText("取消收藏").performClick()
                 compose.waitUntil(15000) { !fixture.backupState().busy && fixture.backupState().local.rows.single().favorite == false }
                 assertEquals(2L, fixture.backupState().stored?.revision)
@@ -98,6 +103,7 @@ class BackupScreenTest {
                 fixture.shell("am start -n com.authbox.android/.MainActivity")
                 compose.waitUntil(10000) { fixture.backupState().local.unlocked && !fixture.backupState().busy }
                 assertEquals(false, fixture.backupState().local.rows.single().favorite)
+                compose.onNodeWithContentDescription("账号操作").performClick()
                 compose.onNodeWithText("编辑").performClick()
                 fixture.shell("input keyevent 3")
                 compose.waitUntil(10000) { !fixture.resumed() }

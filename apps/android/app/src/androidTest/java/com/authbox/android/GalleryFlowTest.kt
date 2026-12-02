@@ -12,6 +12,7 @@ class GalleryFlowTest {
     @Test fun realSystemPickerToConfirmedDraft() {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
+            fixture.openAddMenu()
             compose.onNodeWithText("二维码图片").performClick()
             compose.waitUntil(15000) { !fixture.resumed() }
             compose.waitUntil(300000) { fixture.resumed() }

@@ -6,17 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
@@ -53,16 +46,17 @@ class MainActivity : ComponentActivity() {
         unlockPrompt = LocalUnlockPrompt(this)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { AuthBoxScreen(model, backups) } } }
+        setContent { AuthBoxTheme { Surface(Modifier.fillMaxSize()) { AuthBoxScreen(model, backups) } } }
     }
     internal fun backgroundGrace(): Long = if (sensitiveScreen || unlockPrompt.running || isChangingConfigurations || !getSystemService(PowerManager::class.java).isInteractive ||
         getSystemService(KeyguardManager::class.java).isKeyguardLocked) 0 else protection.backgroundSeconds * 1000L
-    internal fun copyCode(code: String): Boolean {
+    internal fun copyCode(row: AccountRow): Boolean {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !window.decorView.hasWindowFocus()) return false
         if (idleExpired()) { model.lock(); backups.lock(); return false }
         val account = model.state.value; val local = backups.state.value.local
-        if (!(account.unlocked && account.rows.any { it.code == code }) && !(local.unlocked && local.rows.any { it.code == code })) return false
-        clipboard.copy(code); return true
+        if (!row.currentAt(System.currentTimeMillis() / 1000L)) return false
+        if (!(account.unlocked && row in account.rows) && !(local.unlocked && row in local.rows)) return false
+        clipboard.copy(row.code); return true
     }
     internal fun requestQuick(offline: Boolean, enable: Boolean, origin: String = "", username: String = "") {
         if (!unlockPrompt.available()) {
@@ -112,15 +106,9 @@ class MainActivity : ComponentActivity() {
     val backupState by backups.state.collectAsState()
     var origin by remember { mutableStateOf(model.initialOrigin) }
     var username by remember { mutableStateOf(model.initialUsername) }
-    var password by remember { mutableStateOf("") }
-    var vaultPassword by remember { mutableStateOf("") }
-    var invite by remember { mutableStateOf("") }
-    var existing by remember { mutableStateOf(false) }
     var registration by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
-    var recovery by remember { mutableStateOf(false) }
-    var recoveryUnlock by remember { mutableStateOf(false) }
+    var recoveryAccount by remember { mutableStateOf<Pair<String, String>?>(null) }
     var files by remember { mutableStateOf(false) }
     var local by remember { mutableStateOf(false) }
     var offlineRegistration by remember { mutableStateOf(false) }
@@ -139,25 +127,16 @@ class MainActivity : ComponentActivity() {
     val images = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected -> model.setImportInteraction(false); pendingImages = selected }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val activity = LocalContext.current as MainActivity
-    var googleEnabled by remember { mutableStateOf(false) }
-    LaunchedEffect(origin) {
-        googleEnabled = false
-        if (origin.startsWith("https://")) {
-            delay(350)
-            googleEnabled = model.googleEnabled(origin)
-        }
-    }
     val openGoogle: (Uri) -> Boolean = { uri ->
         runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); true }.getOrDefault(false)
     }
     SideEffect {
-        model.setSyncScreenAllowed(!settings && !files && !syncReview && !recovery && !registration)
-        activity.setSensitiveScreen(settings || syncReview || recovery || registration || (files && !local))
+        model.setSyncScreenAllowed(!settings && !files && !syncReview && recoveryAccount == null && !registration)
+        activity.setSensitiveScreen(settings || syncReview || recoveryAccount != null || registration || (files && !local))
     }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
-                password = ""; vaultPassword = ""; invite = ""; saved = false
                 val grace = activity.backgroundGrace()
                 model.onHidden(grace); backups.onHidden(grace)
             } else if (event == Lifecycle.Event.ON_RESUME) { activity.checkResumeLock(); model.onVisible(); backups.onVisible() }
@@ -165,8 +144,7 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) { while (true) { delay(1000); activity.protectionTick(); model.tick(); backups.tick() } }
-    LaunchedEffect(state.recovery) { saved = false }
+    LaunchedEffect(Unit) { while (true) { delay(1000L - System.currentTimeMillis() % 1000L); activity.protectionTick(); model.tick(); backups.tick() } }
     LaunchedEffect(state.unlocked, pendingImages) {
         if (state.unlocked && pendingImages.isNotEmpty()) {
             val selected = pendingImages; pendingImages = emptyList()
@@ -223,76 +201,25 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (state.unlocked) {
-        VaultManagementScreen(state, model::lock, { model.upload(origin, username) }, { operation -> model.edit(origin, username, operation) }, { settings = true }, onReview = { syncReview = true }, onInteraction = model::setSyncInteraction) {
-            ImportControls(state, state.importPreview, { model.importQr(origin, username, it) }, { images.launch("image/*") },
+        VaultManagementScreen(state, model::lock, { model.upload(origin, username) }, { operation -> model.edit(origin, username, operation) }, { settings = true }, onReview = { syncReview = true }, onInteraction = model::setSyncInteraction) { panel, dismissPanel, addManually ->
+            ImportControls(state, panel, dismissPanel, addManually, { model.importQr(origin, username, it) }, { images.launch("image/*") },
                 { keep, skip -> model.confirmImport(origin, username, keep, skip) }, model::cancelImport, model::setImportInteraction)
         }
         return
     }
-    Column(Modifier.safeDrawingPadding().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("AuthBox", style = MaterialTheme.typography.headlineLarge)
-        Text("Android 开发版", style = MaterialTheme.typography.labelLarge)
-        TextButton({ settings = true }, enabled = !state.busy) { Text("账号与设备") }
-        TextButton({ recovery = true }, enabled = !state.busy) { Text("用账号恢复码恢复") }
-        TextButton({ files = true }, enabled = !state.busy) { Text("备份与保险库") }
-        if (state.role == "manager") TextButton({ syncReview = true }, enabled = !state.busy) { Text("冲突与历史") }
-        if (pendingImages.isNotEmpty()) Text("已选择 ${pendingImages.size} 张图片，解锁后在本机解析；新的图片选择会替换当前导入预览。")
-        OutlinedTextField(origin, { origin = it }, label = { Text("服务地址（https://…）") }, singleLine = true, enabled = !state.busy)
-        OutlinedTextField(username, { username = it }, label = { Text("平台账号") }, singleLine = true, enabled = !state.busy)
-        OutlinedTextField(password, { password = it }, label = { Text("登录密码") }, singleLine = true, enabled = !state.busy,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Row {
-            Checkbox(existing, { existing = it }, enabled = !state.busy)
-            Text("使用本机已有设备身份重新登录", Modifier.padding(top = 12.dp))
+    AccountEntryScreen(
+        model = model, state = state, google = google, origin = origin, username = username,
+        onIdentity = { address, user -> origin = address; username = user },
+        registration = registration, onRegistration = { value -> registration = value; kitTarget = null },
+        kitTarget = kitTarget, chooseRecoveryTarget = chooseRecoveryTarget, pendingImageCount = pendingImages.size,
+        openGoogle = openGoogle, openFiles = { files = true }, openSettings = { settings = true },
+        openHistory = { syncReview = true }, openRecovery = { address, user -> recoveryAccount = address to user },
+        quickUnlock = { activity.requestQuick(false, false, origin, username) }
+    )
+    recoveryAccount?.let { (address, user) ->
+        AccountRecoveryDialog(state.busy, { recoveryAccount = null }) { code, next, confirmed ->
+            recoveryAccount = null; origin = address; username = user
+            model.recover(address, user, code, next, confirmed)
         }
-        Button(onClick = { val secret = password; password = ""; model.login(origin, username, secret, existing) }, enabled = !state.busy) { Text("登录") }
-        if (google.loginPending) {
-            OutlinedButton({ model.checkGoogle(origin, username, false) }, enabled = !state.busy) { Text("检查 Google 授权结果") }
-            TextButton(model::cancelGoogle, enabled = !state.busy) { Text("取消 Google 登录") }
-        } else if (googleEnabled) {
-            OutlinedButton({ model.startGoogle(origin, username, existing || state.role == "manager", launch = openGoogle) },
-                enabled = !state.busy && username.matches(Regex("[a-z][a-z0-9_]{2,31}"))) { Text("使用 Google 登录") }
-        }
-        if (state.role == "reader") Text("当前设备只有只读权限，需要已授权管理设备批准后重新登录。")
-        if (state.role != null) Text("设备权限：${state.role} · 云端版本：${state.revision ?: "未下载"}")
-        Row { Checkbox(recoveryUnlock, { recoveryUnlock = it; vaultPassword = "" }); Text("使用保险库恢复密钥 ABR1", Modifier.padding(top = 12.dp)) }
-        OutlinedTextField(vaultPassword, { vaultPassword = it }, label = { Text(if (recoveryUnlock) "保险库恢复密钥 ABR1" else "保险库密码（可离线解锁）") }, singleLine = true, enabled = !state.busy,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { val secret = vaultPassword; vaultPassword = ""; model.download(origin, username, secret, if (recoveryUnlock) "recovery" else "password") }, enabled = !state.busy && state.role != null && !state.pending && !state.hasReview) { Text("下载并解锁") }
-            OutlinedButton(onClick = { val secret = vaultPassword; vaultPassword = ""; model.unlock(origin, username, secret, if (recoveryUnlock) "recovery" else "password") }, enabled = !state.busy) { Text("离线解锁") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.lock() }, enabled = !state.busy) { Text("锁定") }
-            OutlinedButton(onClick = { model.refresh(origin, username) }, enabled = !state.busy && state.role != null) { Text("刷新登录") }
-            OutlinedButton(onClick = { model.logout(origin, username) }, enabled = !state.busy && state.role != null) { Text("退出登录") }
-        }
-        if (state.quickEnabled) OutlinedButton({ activity.requestQuick(false, false, origin, username) }, enabled = !state.busy) { Text("系统解锁本机保险库") }
-        if (state.pending) {
-            Text("有待上传的本地修改；冲突或网络失败时会保留。")
-            Button(onClick = { model.upload(origin, username) }, enabled = !state.busy && state.role == "manager" && !state.hasReview) { Text("重试上传") }
-        }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(state.message)
-        HorizontalDivider()
-        TextButton(onClick = { registration = !registration }, enabled = !state.busy) { Text("新建平台账号") }
-        if (registration) {
-            Text("先选择恢复材料包保存位置，再填写账号和保险库密码。材料包为明文，应另存到手机以外；不包含保险库备份或密码。重新生成会替换尚未注册的材料。")
-            OutlinedButton(chooseRecoveryTarget, enabled = !state.busy) { Text("选择恢复材料包保存位置") }
-            Text(if (kitTarget == null) "尚未选择恢复包保存位置" else "已选择恢复包保存位置")
-            Button(onClick = { val secret = vaultPassword; vaultPassword = ""; saved = false; model.prepare(origin, username, secret, kitTarget) }, enabled = !state.busy && state.role == null && kitTarget != null) { Text("生成保险库与恢复材料") }
-            state.recovery.forEach { Text(it) }
-            Row {
-                Checkbox(saved, { saved = it }, enabled = state.registrationMaterialId != null && state.recovery.isNotEmpty() && !state.busy, modifier = Modifier.testTag("registration-saved"))
-                Text("已离线保存当前全部恢复材料", Modifier.padding(top = 12.dp))
-            }
-            OutlinedTextField(invite, { invite = it }, label = { Text("注册邀请码") }, singleLine = true, enabled = !state.busy,
-                visualTransformation = PasswordVisualTransformation())
-            Button(onClick = { val secret = password; val code = invite; password = ""; invite = ""; model.register(origin, username, secret, code, saved) },
-                enabled = !state.busy && saved && state.registrationMaterialId != null && state.recovery.isNotEmpty()) { Text("确认注册") }
-        }
-    }
-    if (recovery) AccountRecoveryDialog(state.busy, { recovery = false }) { code, next, confirmed ->
-        recovery = false; model.recover(origin, username, code, next, confirmed)
     }
 }

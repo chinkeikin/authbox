@@ -19,7 +19,9 @@ class KeyRotationScreenTest {
             saved.getJSONObject("auth").put("session", obj("accessToken" to "ab1a.${UUID.randomUUID()}.${b64(ByteArray(32))}",
                 "accessExpiresAt" to System.currentTimeMillis() + 3600000))
         }
-        compose.onNodeWithText("账号与设备").performClick()
+        compose.onNodeWithContentDescription("账号与设备").performClick()
+        compose.onNodeWithTag("security").performScrollToNode(hasText("保险库主密钥"))
+        compose.onNodeWithText("保险库主密钥").performClick()
         compose.onNodeWithTag("security").performScrollToNode(hasText("轮换主密钥"))
         return api
     }

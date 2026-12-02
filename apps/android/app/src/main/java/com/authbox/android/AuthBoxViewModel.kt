@@ -14,7 +14,28 @@ import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
-data class AccountRow(val id: String, val title: String, val account: String, val group: String, val code: String, val favorite: Boolean)
+data class AccountRow(val id: String, val title: String, val account: String, val group: String, val code: String, val favorite: Boolean,
+    val periodSeconds: Long, val counter: Long) {
+    internal fun currentAt(second: Long): Boolean = second / periodSeconds == counter
+
+    companion object {
+        internal fun from(entry: VaultEntity, group: String, millis: Long): AccountRow {
+            val p = entry.payload
+            val period = p.getLong("period")
+            return AccountRow(entry.id, p.getString("name").ifBlank { p.getString("issuer") }, p.getString("account"), group,
+                VaultCrypto.totp(p, millis), p.getBoolean("favorite"), period, millis / 1000L / period)
+        }
+    }
+}
+
+internal fun refreshAccountRows(rows: List<AccountRow>, entities: List<VaultEntity>, millis: Long): List<AccountRow> {
+    val second = millis / 1000L
+    if (rows.all { it.currentAt(second) }) return rows
+    val accounts = entities.filter { it.type == "account" }.associateBy { it.id }
+    return rows.mapNotNull { row ->
+        if (row.currentAt(second)) row else accounts[row.id]?.let { AccountRow.from(it, row.group, millis) }
+    }
+}
 internal data class GoogleUiState(val binding: GoogleBinding? = null, val loginPending: Boolean = false,
     val bindingPending: Boolean = false, val confirmedEmail: String? = null)
 private data class GoogleAttempt(val origin: String, val username: String, val flow: GoogleAuthorization, val existing: Boolean, val binding: Boolean)
@@ -136,10 +157,9 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         return synchronized(active) {
             val entities = if (foreground && active.isUnlocked()) active.entities() else emptyList()
             val groups = entities.filter { it.type == "group" }.associate { it.id to it.payload.getString("name") }
+            val millis = System.currentTimeMillis()
             val rows = entities.filter { it.type == "account" && it.payload.isNull("deletedAt") }.sortedBy { it.payload.getLong("order") }.map {
-                val p = it.payload
-                AccountRow(it.id, p.getString("name").ifBlank { p.getString("issuer") }, p.getString("account"),
-                    groups[p.optString("groupId")] ?: "未分组", VaultCrypto.totp(p), p.getBoolean("favorite"))
+                AccountRow.from(it, groups[it.payload.optString("groupId")] ?: "未分组", millis)
             }
             ScreenState(role = active.role(), unlocked = foreground && active.isUnlocked(), pending = active.hasLocalChanges(), revision = active.revision(), rows = rows,
                 entities = entities, canEdit = active.role() == "manager" && !active.hasPending() && !active.hasReview() && !active.hasRotation(), deviceId = active.deviceId(),
@@ -153,9 +173,9 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun login(origin: String, user: String, password: String, existing: Boolean) {
+    fun login(origin: String, user: String, password: String, existing: Boolean, onSignedIn: () -> Unit = {}) {
         cancelGoogle()
-        perform(origin, user, true) { it.login(password, existing); null }
+        perform(origin, user, true, completion = { if (it) onSignedIn() }) { it.login(password, existing); null }
     }
 
     internal suspend fun googleEnabled(origin: String): Boolean = withContext(Dispatchers.IO) {
@@ -194,7 +214,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         return null
     }
 
-    internal fun checkGoogle(origin: String, user: String, binding: Boolean) {
+    internal fun checkGoogle(origin: String, user: String, binding: Boolean, onSignedIn: () -> Unit = {}) {
         val attempt = googleFlow(origin, user, binding) ?: return
         var email: String? = null
         var loggedIn = false
@@ -202,7 +222,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         perform(origin, user, resumeSync = !binding, completion = { success ->
             if (expired) cancelGoogle()
             if (success) {
-                if (loggedIn) { cancelGoogle(); googleMessage("Google 登录成功，请解锁保险库") }
+                if (loggedIn) { cancelGoogle(); googleMessage("Google 登录成功，请解锁保险库"); onSignedIn() }
                 else if (email != null) { mutableGoogle.value = mutableGoogle.value.copy(confirmedEmail = email); googleMessage("请核对 Google 邮箱并确认绑定") }
                 else googleMessage("Google 授权仍在等待，请在浏览器中完成授权")
             }
@@ -425,20 +445,20 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     fun retryAutoSync() { schedule.reset(SystemClock.elapsedRealtime()); automaticSync(requested = true) }
     private fun updateSyncStatus() {
         val state = mutable.value
-        val message = when {
-            state.autoSync.running -> "自动同步：正在检查与同步…"
-            !syncEnabled -> "自动同步：已暂停"
-            state.rotation != null -> "自动同步：等待确认或取消主密钥轮换"
-            state.conflict || state.hasReview -> "自动同步：等待处理冲突或比较"
-            schedule.blocked != null -> requireNotNull(schedule.blocked)
-            !foreground || !state.unlocked -> "自动同步：锁定中，解锁后检查"
-            !state.syncReady -> "自动同步：请先重新登录以恢复会话"
-            !online -> "自动同步：无可用网络，修改保存在本机"
-            !screenAllowsSync || interacting || state.recovery.isNotEmpty() || state.importPreview.received > 0 -> "自动同步：编辑或敏感操作期间暂停"
-            schedule.failures > 0 -> "自动同步：网络或服务暂不可用，${((schedule.nextAttempt - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 999) / 1000} 秒后重试"
-            else -> "自动同步：已启用，前台每 60 秒检查"
+        val (message, needsAttention) = when {
+            state.autoSync.running -> "自动同步：正在检查与同步…" to false
+            !syncEnabled -> "自动同步：已暂停" to false
+            state.rotation != null -> "自动同步：等待确认或取消主密钥轮换" to true
+            state.conflict || state.hasReview -> "自动同步：等待处理冲突或比较" to true
+            schedule.blocked != null -> requireNotNull(schedule.blocked) to true
+            !foreground || !state.unlocked -> "自动同步：锁定中，解锁后检查" to false
+            !state.syncReady -> "自动同步：请先重新登录以恢复会话" to true
+            !online -> "自动同步：无可用网络，修改保存在本机" to state.pending
+            !screenAllowsSync || interacting || state.recovery.isNotEmpty() || state.importPreview.received > 0 -> "自动同步：编辑或敏感操作期间暂停" to false
+            schedule.failures > 0 -> "自动同步：网络或服务暂不可用，${((schedule.nextAttempt - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 999) / 1000} 秒后重试" to true
+            else -> "自动同步：已启用，前台每 60 秒检查" to false
         }
-        mutable.value = state.copy(autoSync = state.autoSync.copy(enabled = syncEnabled, message = message))
+        mutable.value = state.copy(autoSync = state.autoSync.copy(enabled = syncEnabled, message = message, needsAttention = needsAttention))
     }
     private fun automaticSync(requested: Boolean = false) {
         val before = mutable.value
@@ -491,9 +511,8 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         automaticSync()
         if (!foreground || mutable.value.busy || !mutable.value.unlocked) return
         val current = mutable.value
-        val accounts = current.entities.filter { it.type == "account" }.associateBy { it.id }
-        val rows = current.rows.map { row -> row.copy(code = accounts[row.id]?.let { VaultCrypto.totp(it.payload) } ?: "") }
-        mutable.value = current.copy(rows = rows)
+        val rows = refreshAccountRows(current.rows, current.entities, System.currentTimeMillis())
+        if (rows !== current.rows) mutable.value = current.copy(rows = rows)
     }
     override fun onCleared() {
         foreground = false

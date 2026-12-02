@@ -1,0 +1,6 @@
+<resources>
+    <style name="AuthBoxAppTheme" parent="AuthBoxBaseTheme">
+        <item name="android:windowLightNavigationBar">@bool/dark_system_icons</item>
+        <item name="android:navigationBarColor">@color/app_window</item>
+    </style>
+</resources>

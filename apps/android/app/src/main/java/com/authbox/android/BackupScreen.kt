@@ -8,76 +8,140 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
+private enum class BackupArea(val label: String, val glyph: AppGlyph) {
+    Account("同步账号", AppGlyph.Cloud), File("文件恢复", AppGlyph.File), Local("离线副本", AppGlyph.Vault)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BackupScreen(account: ScreenState, state: BackupState, model: AuthBoxViewModel, backups: BackupViewModel,
     origin: String, username: String, back: () -> Unit, pick: () -> Unit, openLocal: () -> Unit, openRegistration: () -> Unit) {
+    var chosen by remember { mutableStateOf<BackupArea?>(null) }
+    val area = chosen ?: when {
+        account.unlocked -> BackupArea.Account
+        state.stored != null -> BackupArea.Local
+        else -> BackupArea.File
+    }
+    LaunchedEffect(account.busy, state.busy) {
+        if (chosen == null && !account.busy && !state.busy) chosen = area
+    }
     var decrypt by remember { mutableStateOf<String?>(null) }
-    var replace by remember { mutableStateOf(false) }
+    var replace by remember(state.selected, state.preview) { mutableStateOf(false) }
     val activity = LocalContext.current as MainActivity
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("备份与保险库", style = MaterialTheme.typography.headlineSmall)
-            TextButton(back) { Text("返回账号") }
-        }
-        Text(state.message)
-        if (state.busy || account.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f).testTag("backup"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Text("同步账号的保险库", style = MaterialTheme.typography.titleMedium)
-                Text(account.message)
-                Text(if (account.pending) "导出包含本机最新的待同步修改，文件不代表云端已提交。" else "导出当前完整加密快照，恢复不依赖本机 Keystore。")
-                Button({ model.prepareBackupExport(origin, username) }, enabled = account.unlocked && account.role == "manager" && !account.busy && !state.busy) { Text("导出账号加密备份") }
-                VaultWrapControls(account.canEdit && account.unlocked && !account.busy && !state.busy,
-                    { model.rewrap(origin, username, it, "password") }, { model.prepareVaultRecoveryKey(origin, username) },
-                    account.recovery.singleOrNull()?.takeIf { it.startsWith("ABR1-") }, { model.confirmVaultRecoveryKey(origin, username, it) })
-                Text("封装变更先保存在本机，返回账号点击同步后才更新云端。账号未解锁或没有管理权限时，这些操作不可用。")
-                HorizontalDivider()
-            }
-            item {
-                Text("从文件恢复离线副本", style = MaterialTheme.typography.titleMedium)
-                Text("仅导入 AuthBox 完整加密备份。离线副本可独立取码和管理，保留原保险库身份；同步账号及待上传内容不受影响。")
-                OutlinedButton({ replace = false; pick() }, enabled = !state.busy && !account.busy) { Text("选择加密备份文件") }
-                state.selected?.let {
-                    Text("文件头（尚未解密）：${it.vaultId} · 版本 ${it.revision} · ${it.entities} 个加密实体")
-                    Button({ replace = false; decrypt = "preview" }, enabled = !state.busy) { Text("解密并预览文件") }
+    val idle = !account.busy && !state.busy
+    androidx.activity.compose.BackHandler(onBack = back)
+    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Spacer(Modifier.height(2.dp))
+            AuthPageHeader("备份与保险库", "返回账号", back)
+            SecondaryTabRow(selectedTabIndex = area.ordinal, containerColor = Color.Transparent) {
+                BackupArea.entries.forEach { tab ->
+                    Tab(selected = area == tab, onClick = { chosen = tab }, text = { Text(tab.label) })
                 }
-                state.preview?.let {
-                    Text("已验证预览：账号 ${it.accounts} · 分组 ${it.groups} · 标签 ${it.tags} · 共 ${it.entities} 个实体")
-                    if (state.stored != null) Row {
-                        Checkbox(replace, { replace = it })
-                        Text("确认替换已有离线副本，已自行保存旧副本", Modifier.padding(top = 12.dp))
-                    }
-                    Button({ backups.confirm(replace) }, enabled = !state.busy && (state.stored == null || replace)) { Text("确认保存离线副本") }
-                }
-                HorizontalDivider()
             }
-            item {
-                Text("本机离线保险库", style = MaterialTheme.typography.titleMedium)
-                state.stored?.let {
-                    Text("${it.vaultId} · 本机版本 ${it.revision}")
-                    OutlinedButton(openRegistration, enabled = !state.busy && !account.busy) { Text("接入新账号同步") }
-                    if (!state.local.unlocked) {
-                        OutlinedButton({ decrypt = "unlock" }, enabled = !state.busy) { Text("解锁离线副本") }
-                        if (state.local.quickEnabled) OutlinedButton({ activity.requestQuick(true, false) }, enabled = !state.busy) { Text("系统解锁离线副本") }
-                    }
-                    else {
-                        Row {
-                            Button(openLocal, enabled = !state.busy) { Text("查看离线账号") }
-                            TextButton(backups::lock, enabled = !state.busy) { Text("锁定离线副本") }
+            if (!idle) LinearProgressIndicator(Modifier.fillMaxWidth())
+            key(area) {
+                LazyColumn(Modifier.weight(1f).testTag("backup"), contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val fileMessage = state.message.takeUnless { it in setOf("", "操作完成", "请选择 AuthBox 加密备份文件", "正在处理…") }
+                    val accountMessage = account.message.takeUnless { it in setOf("", "操作完成", "请配置服务地址并登录", "正在处理…") }
+                    if (fileMessage != null) item { BackupNote(fileMessage) }
+                    if (area == BackupArea.Account && accountMessage != null && fileMessage != accountMessage) item { BackupNote(accountMessage) }
+                    when (area) {
+                        BackupArea.Account -> {
+                            item {
+                                BackupOverview(area, "同步账号的保险库", if (account.unlocked) username else "解锁后可导出当前账号的加密快照")
+                            }
+                            item {
+                                AuthSection("导出备份") {
+                                    Text(if (account.pending) "文件会包含本机待上传的修改。" else "保存完整的加密快照，之后可用保险库密码或恢复密钥在其他设备打开。")
+                                    Button({ model.prepareBackupExport(origin, username) }, enabled = account.unlocked && account.role == "manager" && idle,
+                                        modifier = Modifier.fillMaxWidth()) { Text("导出账号加密备份") }
+                                }
+                            }
+                            item {
+                                AuthSection("密码与恢复密钥") {
+                                    VaultWrapControls(account.canEdit && account.unlocked && idle,
+                                        { model.rewrap(origin, username, it, "password") }, { model.prepareVaultRecoveryKey(origin, username) },
+                                        account.recovery.singleOrNull()?.takeIf { it.startsWith("ABR1-") }, { model.confirmVaultRecoveryKey(origin, username, it) })
+                                    BackupHint("在已解锁的管理设备上可更换密码或密钥。更换后需同步到云端。")
+                                }
+                            }
                         }
-                        OutlinedButton(backups::prepareExport, enabled = !state.busy) { Text("导出离线加密备份") }
-                        OutlinedButton({ activity.requestQuick(true, true) }, enabled = !state.busy) { Text("启用离线副本系统解锁") }
+                        BackupArea.File -> {
+                            item { BackupOverview(area, "从文件恢复", "将 AuthBox 加密备份保存为本机离线副本") }
+                            item {
+                                AuthSection("选择备份文件") {
+                                    BackupHint("解密后可先核对账号、分组和标签的数量，再决定是否保存。")
+                                    OutlinedButton({ replace = false; pick() }, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+                                        Text("选择加密备份文件")
+                                    }
+                                }
+                            }
+                            state.selected?.let { file -> item {
+                                AuthSection("文件信息") {
+                                    Text("版本 ${file.revision} · ${file.entities} 个加密实体", style = MaterialTheme.typography.titleMedium)
+                                    BackupHint("保险库 ID  ${file.vaultId}")
+                                    Button({ replace = false; decrypt = "preview" }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("解密并预览文件") }
+                                }
+                            } }
+                            state.preview?.let { preview -> item {
+                                AuthSection("确认恢复内容") {
+                                    Text("账号 ${preview.accounts} · 分组 ${preview.groups} · 标签 ${preview.tags}")
+                                    if (state.stored != null) AuthCheckRow(replace, { replace = it }, "确认替换已有离线副本，已自行保存旧副本")
+                                    Button({ backups.confirm(replace) }, enabled = !state.busy && (state.stored == null || replace),
+                                        modifier = Modifier.fillMaxWidth()) { Text("确认保存离线副本") }
+                                }
+                            } }
+                            if (state.stored != null && state.preview == null) item {
+                                AuthMenuRow("打开本机离线副本", AppGlyph.Vault, { chosen = BackupArea.Local })
+                            }
+                        }
+                        BackupArea.Local -> {
+                            item { BackupOverview(area, "本机离线保险库",
+                                state.stored?.let { "本机版本 ${it.revision}" } ?: "尚未导入离线副本") }
+                            val stored = state.stored
+                            if (stored == null) item {
+                                AuthMenuRow("从文件恢复", AppGlyph.Download, { chosen = BackupArea.File }, "选择已有的 AuthBox 加密备份")
+                            } else {
+                                item { AuthSection("打开离线副本") {
+                                    BackupHint("保险库 ID  ${stored.vaultId}")
+                                    if (!state.local.unlocked) {
+                                        Button({ decrypt = "unlock" }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("解锁离线副本") }
+                                        if (state.local.quickEnabled) OutlinedButton({ activity.requestQuick(true, false) }, enabled = !state.busy,
+                                            modifier = Modifier.fillMaxWidth()) { Text("系统解锁离线副本") }
+                                    } else {
+                                        Button(openLocal, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("查看离线账号") }
+                                        AuthMenuRow("锁定离线副本", AppGlyph.Lock, backups::lock, enabled = !state.busy)
+                                    }
+                                } }
+                                item { AuthSection("同步与导出") {
+                                    AuthMenuRow("接入新账号同步", AppGlyph.Cloud, openRegistration, enabled = idle)
+                                    if (state.local.unlocked) AuthMenuRow("导出离线加密备份", AppGlyph.Upload, backups::prepareExport, enabled = !state.busy)
+                                    BackupHint("离线修改保存在这台设备上。修改后可重新导出备份。")
+                                } }
+                                if (state.local.unlocked || state.local.quickEnabled) item {
+                                    AuthSection("本机解锁与恢复") {
+                                        if (state.local.unlocked && !state.local.quickEnabled)
+                                            AuthMenuRow("启用离线副本系统解锁", AppGlyph.Shield, { activity.requestQuick(true, true) }, enabled = !state.busy)
+                                        if (state.local.quickEnabled)
+                                            AuthMenuRow("关闭离线副本系统解锁", AppGlyph.Shield, backups::disableQuick, enabled = !state.busy)
+                                        if (state.local.unlocked) VaultWrapControls(!state.busy, { backups.rewrap(it, "password") },
+                                            backups::generateRecoveryKey, state.recoveryKey, backups::confirmRecoveryKey)
+                                        BackupHint("旧备份需使用导出时的密码或恢复密钥。")
+                                    }
+                                }
+                            }
+                        }
                     }
-                    if (state.local.quickEnabled) TextButton(backups::disableQuick, enabled = !state.busy) { Text("关闭离线副本系统解锁") }
-                } ?: Text("尚未导入离线副本")
-                VaultWrapControls(state.local.unlocked && !state.busy, { backups.rewrap(it, "password") }, backups::generateRecoveryKey,
-                    state.recoveryKey, backups::confirmRecoveryKey)
-                Text("离线修改不会自动上传；请重新导出并另存。旧备份仍需导出时的密码或恢复密钥。")
+                }
             }
         }
     }
@@ -89,16 +153,38 @@ import androidx.compose.ui.unit.dp
     }
 }
 
+@Composable private fun BackupOverview(area: BackupArea, title: String, detail: String) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            AuthGlyph(area.glyph, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(detail, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable private fun BackupHint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable private fun BackupNote(text: String) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable private fun VaultWrapControls(enabled: Boolean, password: (String) -> Unit, generate: () -> Unit, key: String?, confirm: (Boolean) -> Unit) {
     var changing by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     LaunchedEffect(key) { saved = false }
-    OutlinedButton({ changing = true }, enabled = enabled) { Text("更换保险库密码") }
-    OutlinedButton(generate, enabled = enabled) { Text("生成新保险库恢复密钥") }
+    AuthMenuRow("更换保险库密码", AppGlyph.Key, { changing = true }, enabled = enabled)
+    AuthMenuRow("生成新保险库恢复密钥", AppGlyph.Recovery, generate, enabled = enabled)
     if (key != null) {
         Text("请离线保存新 ABR1 密钥，确认后才更新封装。它不能代替账号恢复码。")
         Text(key)
-        Row { Checkbox(saved, { saved = it }); Text("已离线保存新保险库恢复密钥", Modifier.padding(top = 12.dp)) }
+        AuthCheckRow(saved, { saved = it }, "已离线保存新保险库恢复密钥")
         Button({ confirm(saved) }, enabled = enabled && saved) { Text("确认启用新恢复密钥") }
     }
     if (changing) {
@@ -118,7 +204,7 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable private fun VaultSecretField(value: String, change: (String) -> Unit, label: String) {
-    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true,
+    OutlinedTextField(value, change, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
 }
 
@@ -128,7 +214,7 @@ import androidx.compose.ui.unit.dp
     CloseOnBackground { secret = ""; close() }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row { Checkbox(recovery, { recovery = it; secret = "" }); Text("使用保险库恢复密钥 ABR1", Modifier.padding(top = 12.dp)) }
+            AuthCheckRow(recovery, { recovery = it; secret = "" }, "使用保险库恢复密钥 ABR1")
             VaultSecretField(secret, { secret = it }, if (recovery) "保险库恢复密钥 ABR1" else "备份的保险库密码")
         }
     }, confirmButton = { TextButton({ val value = secret; secret = ""; confirm(value, if (recovery) "recovery" else "password") }, enabled = secret.isNotEmpty()) { Text("解密") } },

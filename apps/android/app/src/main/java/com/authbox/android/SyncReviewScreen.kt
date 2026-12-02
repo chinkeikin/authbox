@@ -1,5 +1,6 @@
 package com.authbox.android
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,11 +9,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+
+private enum class ReviewPage(val title: String) { Compare("版本比较"), History("云端历史"), Copies("本机副本") }
+
+private fun reviewTime(millis: Long): String = java.text.DateFormat
+    .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+    .format(java.util.Date(millis))
+
+@Composable private fun DifferenceCard(difference: ReviewDifference, history: Boolean) {
+    val type = when (difference.type) { "account" -> "账号"; "group" -> "分组"; "tag" -> "标签"; "settings" -> "设置"; else -> difference.type }
+    AuthSection(type) {
+        Text(difference.changed, style = MaterialTheme.typography.titleMedium)
+        Text(difference.id, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        Text(if (history) "历史内容" else "本地内容", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SecurityBody(difference.source ?: "不存在")
+        Text("云端内容", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SecurityBody(difference.remote ?: "不存在")
+    }
+}
 
 @Composable internal fun SyncReviewScreen(state: ScreenState, fileMessage: String, back: () -> Unit, history: (Long?) -> Unit,
     prepare: (String, String, Long?, String?, String) -> Unit, confirm: (String, Boolean, Boolean) -> Unit,
@@ -22,65 +46,94 @@ import androidx.compose.ui.unit.dp
     var choice by remember { mutableStateOf<Boolean?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
     val enabled = state.role == "manager" && state.unlocked && !state.busy
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("冲突与历史", style = MaterialTheme.typography.headlineSmall)
-            TextButton(back, enabled = !state.busy) { Text("返回账号") }
+    var page by remember { mutableStateOf(ReviewPage.Compare) }
+    LaunchedEffect(state.review?.id) { if (state.review != null) page = ReviewPage.Compare }
+    BackHandler { if (!state.busy) back() }
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+            AuthPageHeader("冲突与历史", "返回账号") { if (!state.busy) back() }
         }
-        Text(state.message)
-        if (fileMessage.contains("导出")) Text(fileMessage)
+        TabRow(selectedTabIndex = page.ordinal, modifier = Modifier.widthIn(max = 680.dp)) {
+            ReviewPage.entries.forEach { target ->
+                Tab(selected = page == target, onClick = { page = target }, text = { Text(target.title) })
+            }
+        }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!state.unlocked) Text("比较明文已锁定，请返回账号离线解锁，再重新读取比较。密文候选和保留副本仍在本机。")
-        LazyColumn(Modifier.weight(1f).testTag("sync-review"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Text("本机已确认云端版本：${state.revision ?: "—"}")
-                if (state.conflict) Text("同步发生冲突，原请求和本地修改已保留。")
-                if (state.hasReview) Text("已有比较密文；确认或取消后才能继续修改和同步。")
-                OutlinedButton({ selected = null; preparing = true }, enabled = enabled && state.pending) { Text("比较本地与云端") }
-                OutlinedButton({ history(null) }, enabled = enabled) { Text("读取云端历史") }
-                if (state.hasReview) TextButton(cancel, enabled = enabled) { Text("取消比较并保留双方副本") }
-                if (state.pending && !state.hasReview) Button(upload, enabled = enabled) { Text("提交已确认内容") }
-            }
-            state.review?.let { view ->
-                item {
-                    Text(if (view.kind == "history") "历史恢复预览" else "冲突双方预览", style = MaterialTheme.typography.titleMedium)
-                    Text("${if (view.kind == "history") "选中历史" else "本地候选"}版本 ${view.sourceRevision} · ${view.sourceCount} 个实体；云端版本 ${view.remoteRevision} · ${view.remoteCount} 个实体")
-                    Text("按整份业务内容选择，确认前会重新检查云端版本；本地、云端和选中历史均保留为本机加密副本。沿用最新云端密钥及密码封装，本地未同步的封装变更须在处理后重新设置。")
-                    if (view.wrapsChanged) Text("两份内容的密钥封装不同，恢复不会重新启用旧密码或旧恢复密钥。")
-                    Text("差异条目：${view.differences.size}；验证密钥仅提示是否变更，不显示密钥原文。")
-                    Button({ choice = true }, enabled = enabled) { Text(if (view.kind == "history") "恢复为新版本" else "保留本地业务内容") }
-                    if (view.kind == "conflict") OutlinedButton({ choice = false }, enabled = enabled) { Text("采用最新云端") }
-                    Text("保留本地或恢复历史会先生成待同步内容，点击“提交已确认内容”后才更新云端。采用云端无需另行上传。")
-                }
-                items(view.differences, key = { "diff-${it.id}" }) { difference ->
-                    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${difference.type} · ${difference.id}")
-                        Text("变更：${difference.changed}")
-                        Text("${if (view.kind == "history") "历史" else "本地"}：${difference.source ?: "不存在"}")
-                        Text("云端：${difference.remote ?: "不存在"}")
-                    } }
-                }
-            }
-            state.history?.let { page ->
-                item { HorizontalDivider(); Text("云端历史 · 当前版本 ${page.revision}", style = MaterialTheme.typography.titleMedium); Text("服务端保留窗口内历史及当前版本；时间为服务端保存时间。") }
-                items(page.entries, key = { "history-${it.revision}" }) { entry ->
-                    Column {
-                        Text("版本 ${entry.revision} · ${java.time.Instant.ofEpochMilli(entry.createdAt)} · ${entry.bytes} 字节")
-                        OutlinedButton({ selected = entry.revision; preparing = true }, enabled = enabled && !state.pending && entry.revision < page.revision) { Text("预览历史 ${entry.revision}") }
+        key(page) {
+            LazyColumn(Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth().testTag("sync-review"),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (!state.unlocked) item { SecurityStatus("比较内容已锁定。返回账号并离线解锁后可重新读取，本机仍保留加密副本。") }
+                if (state.message.isNotBlank() && state.message != "请配置服务地址并登录") item { SecurityStatus(state.message) }
+                if (fileMessage.contains("导出")) item { SecurityStatus(fileMessage) }
+                when (page) {
+                    ReviewPage.Compare -> {
+                        item {
+                            AuthSection("同步状态") {
+                                Text(state.revision?.let { "已确认云端版本 $it" } ?: "尚未下载云端版本", style = MaterialTheme.typography.titleLarge)
+                                SecurityBody(when {
+                                    state.hasReview -> "已有待处理的比较，确认或取消后可继续修改和同步。"
+                                    state.conflict -> "本地和云端都有修改。比较两份内容后，选择要保留的版本。"
+                                    state.pending -> "本地有待同步的修改，可先比较再提交。"
+                                    else -> "当前没有待处理的修改。"
+                                })
+                                if (state.pending) OutlinedButton({ selected = null; preparing = true }, enabled = enabled) { Text("比较本地与云端") }
+                                if (state.hasReview) TextButton(cancel, enabled = enabled) { Text("取消比较并保留双方副本") }
+                                if (state.pending && !state.hasReview) Button(upload, enabled = enabled) { Text("提交已确认内容") }
+                            }
+                        }
+                        state.review?.let { view ->
+                            item {
+                                AuthSection(if (view.kind == "history") "历史恢复预览" else "冲突双方预览") {
+                                    Text("${view.differences.size} 条差异", style = MaterialTheme.typography.titleLarge)
+                                    Text("${if (view.kind == "history") "历史" else "本地"} v${view.sourceRevision} · ${view.sourceCount} 项　/　云端 v${view.remoteRevision} · ${view.remoteCount} 项",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    SecurityBody("按整份保险库选择。确认前会检查云端版本，并将比较所用的内容加密保存在本机。")
+                                    SecurityBody(if (view.wrapsChanged) "两份内容的密钥封装不同。恢复后沿用最新云端密码和恢复密钥，本地尚未同步的封装变更需重新设置。"
+                                        else "恢复后沿用最新云端密码和恢复密钥。")
+                                    Button({ choice = true }, enabled = enabled) { Text(if (view.kind == "history") "恢复为新版本" else "保留本地业务内容") }
+                                    if (view.kind == "conflict") OutlinedButton({ choice = false }, enabled = enabled) { Text("采用最新云端") }
+                                    SecurityBody("保留本地或恢复历史后，点「提交已确认内容」才会更新云端。采用云端会立即结束本地待上传请求。")
+                                }
+                            }
+                            items(view.differences, key = { "diff-${it.id}" }) { DifferenceCard(it, view.kind == "history") }
+                        }
                     }
-                }
-                page.nextBefore?.let { before -> item { TextButton({ history(before) }, enabled = enabled) { Text("读取更早历史") } } }
-            }
-            item {
-                HorizontalDivider(); Text("本机加密保留副本（${state.savedVersions.size}/16）", style = MaterialTheme.typography.titleMedium)
-                Text("最多 16 份、合计 16 MiB，满时拒绝继续，不自动删除。导出仍需原副本对应的密码或恢复密钥解密；可在“备份与保险库”独立导入。")
-            }
-            items(state.savedVersions, key = { "saved-${it.id}" }) { item ->
-                Column {
-                    Text("${item.reason} · 版本 ${item.revision} · ${item.createdAt}")
-                    Row {
-                        OutlinedButton({ export(item.id) }, enabled = enabled) { Text("导出保留副本 ${item.revision}") }
-                        TextButton({ deleting = item.id }, enabled = enabled) { Text("删除保留副本 ${item.revision}") }
+                    ReviewPage.History -> {
+                        item {
+                            AuthSection("历史版本") {
+                                SecurityBody("可将某次保存的内容恢复为一个新版本。先读取列表，再选择要预览的版本。")
+                                OutlinedButton({ history(null) }, enabled = enabled) { Text("读取云端历史") }
+                            }
+                        }
+                        state.history?.let { historyPage ->
+                            items(historyPage.entries, key = { "history-${it.revision}" }) { entry ->
+                                AuthSection("版本 ${entry.revision}") {
+                                    SecurityBody("${reviewTime(entry.createdAt)} · ${android.text.format.Formatter.formatShortFileSize(context, entry.bytes)}")
+                                    if (entry.revision == historyPage.revision) Text("当前云端版本", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    else OutlinedButton({ selected = entry.revision; preparing = true }, enabled = enabled && !state.pending && entry.revision < historyPage.revision) { Text("预览历史 ${entry.revision}") }
+                                }
+                            }
+                            historyPage.nextBefore?.let { before -> item { TextButton({ history(before) }, enabled = enabled) { Text("读取更早历史") } } }
+                        }
+                    }
+                    ReviewPage.Copies -> {
+                        item {
+                            AuthSection("本机加密副本") {
+                                Text(if (state.savedVersions.isEmpty()) "尚无保留副本" else "已保留 ${state.savedVersions.size} 份", style = MaterialTheme.typography.titleLarge)
+                                SecurityBody("最多保存 16 份，共 16 MiB。空间满时暂停保存。导出后，可在「备份与保险库」用原副本的密码或恢复密钥打开。")
+                            }
+                        }
+                        items(state.savedVersions, key = { "saved-${it.id}" }) { item ->
+                            AuthSection("版本 ${item.revision}") {
+                                Text(item.reason, style = MaterialTheme.typography.titleMedium)
+                                SecurityBody(runCatching { reviewTime(java.time.Instant.parse(item.createdAt).toEpochMilli()) }.getOrDefault(item.createdAt))
+                                OutlinedButton({ export(item.id) }, enabled = enabled) { Text("导出保留副本 ${item.revision}") }
+                                TextButton({ deleting = item.id }, enabled = enabled,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除保留副本 ${item.revision}") }
+                            }
+                        }
                     }
                 }
             }
@@ -104,7 +157,7 @@ import androidx.compose.ui.unit.dp
     var checked by remember { mutableStateOf(false) }
     CloseOnBackground { checked = false; close() }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
-        Column { Text(message); Row { Checkbox(checked, { checked = it }, modifier = Modifier.testTag("review-confirm")); Text("已核对并确认", Modifier.padding(top = 12.dp)) } }
+        Column { Text(message); AuthCheckRow(checked, { checked = it }, "已核对并确认", Modifier.testTag("review-confirm")) }
     }, confirmButton = { TextButton(confirm, enabled = checked) { Text("确认执行") } }, dismissButton = { TextButton(close) { Text("取消") } })
 }
 
@@ -115,11 +168,11 @@ import androidx.compose.ui.unit.dp
     AlertDialog(onDismissRequest = close, title = { Text(if (revision == null) "读取冲突双方" else "读取历史 $revision") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("输入最新云端保险库的密码或 ABR1，本机候选已由当前解锁认证。")
-            Row { Checkbox(recovery, { recovery = it; secret = "" }); Text("云端使用 ABR1", Modifier.padding(top = 12.dp)) }
+            AuthCheckRow(recovery, { recovery = it; secret = "" }, "云端使用 ABR1")
             ReviewSecret(secret, { secret = it }, "最新云端密码或恢复密钥")
             if (revision != null) {
                 Text("同一主密钥的历史可直接认证；如果历史使用旧主密钥，补充旧密码或 ABR1。留空时认证失败会保留当前内容。")
-                Row { Checkbox(oldRecovery, { oldRecovery = it; old = "" }); Text("旧历史使用 ABR1", Modifier.padding(top = 12.dp)) }
+                AuthCheckRow(oldRecovery, { oldRecovery = it; old = "" }, "旧历史使用 ABR1")
                 ReviewSecret(old, { old = it }, "旧历史凭据（可选）")
             }
         }
@@ -128,5 +181,5 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable private fun ReviewSecret(value: String, change: (String) -> Unit, label: String) {
-    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
 }

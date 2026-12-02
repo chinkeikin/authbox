@@ -10,7 +10,7 @@ import kotlin.math.min
 import kotlin.random.Random
 
 data class AutoSyncInfo(val enabled: Boolean = true, val message: String = "自动同步：解锁后检查", val running: Boolean = false,
-    val lastSuccessAt: Long? = null)
+    val lastSuccessAt: Long? = null, val needsAttention: Boolean = false)
 
 internal class SyncSchedule(private val jitter: () -> Double = { Random.nextDouble() }) {
     var nextAttempt = 0L

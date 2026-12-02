@@ -49,6 +49,7 @@ class RegistrationScreenTest {
             UiFixture(compose).use { fixture ->
                 fixture.waitText("备份与保险库")
                 compose.onNodeWithText("备份与保险库").performClick()
+                compose.onNodeWithText("离线副本").performClick()
                 compose.onNodeWithTag("backup").performScrollToNode(hasText("接入新账号同步"))
                 compose.onNodeWithText("接入新账号同步").performClick()
                 copyNode("选择恢复材料包保存位置"); chooseTarget(true)
@@ -92,6 +93,8 @@ class RegistrationScreenTest {
             compose.onNodeWithText("新建平台账号").performScrollTo().performClick()
             chooseTarget()
             compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput("Fresh UI vault password")
+            compose.onNodeWithText("生成保险库与恢复材料").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithText("再次输入保险库密码").performScrollTo().performTextInput("Fresh UI vault password")
             compose.onNodeWithText("生成保险库与恢复材料").performScrollTo().performClick()
             compose.waitUntil(15000) { !fixture.state().busy && fixture.state().registrationMaterialId != null }
             val encoded = context.contentResolver.openInputStream(backupUri("output"))!!.bufferedReader().use { it.readText() }
@@ -102,6 +105,10 @@ class RegistrationScreenTest {
             assertFalse(encoded.contains("Fresh UI vault password"))
             compose.onNodeWithText("确认注册").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithTag("registration-saved").performScrollTo().performClick()
+            compose.onNodeWithText("确认注册").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithText("登录密码").performScrollTo().performTextInput("Synthetic UI login password")
+            compose.onNodeWithText("再次输入登录密码").performScrollTo().performTextInput("Synthetic UI login password")
+            compose.onNodeWithText("注册邀请码").performScrollTo().performTextInput(b64(ByteArray(32)))
             compose.onNodeWithText("确认注册").performScrollTo().assertIsEnabled()
         }
     }

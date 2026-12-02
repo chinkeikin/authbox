@@ -1,0 +1,13 @@
+<resources>
+    <color name="authbox_brand">#104B3A</color>
+    <color name="app_window">#F4F7F3</color>
+    <bool name="dark_system_icons">true</bool>
+    <style name="AuthBoxAppTheme" parent="AuthBoxBaseTheme" />
+    <style name="AuthBoxBaseTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_window</item>
+        <item name="android:statusBarColor">@color/app_window</item>
+        <item name="android:navigationBarColor">@color/authbox_brand</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#12624F</item>
+    </style>
+</resources>

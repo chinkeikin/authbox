@@ -1,0 +1,12 @@
+<resources>
+    <color name="app_window">#101A16</color>
+    <bool name="dark_system_icons">false</bool>
+    <style name="AuthBoxBaseTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/app_window</item>
+        <item name="android:statusBarColor">@color/app_window</item>
+        <item name="android:navigationBarColor">@color/app_window</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">#99DFBD</item>
+    </style>
+</resources>

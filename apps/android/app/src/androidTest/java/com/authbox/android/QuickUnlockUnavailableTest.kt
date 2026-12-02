@@ -42,14 +42,17 @@ class QuickUnlockUnavailableTest {
         UiFixture(compose).use { fixture ->
             fixture.unlock()
             val before = fixture.state().entities.map { canonical(it.payload) }
-            compose.onNodeWithText("账号与设备").performClick()
+            compose.onNodeWithContentDescription("账号与设备").performClick()
+            compose.onNodeWithTag("security").performScrollToNode(hasText("本机保护"))
+            compose.onNodeWithText("本机保护").performClick()
             compose.onNodeWithTag("security").performScrollToNode(hasText("启用系统解锁"))
             compose.onNodeWithText("启用系统解锁").performClick()
             assertFalse(fixture.state().quickEnabled); assertFalse(fixture.state().busy)
             assertEquals(before, fixture.state().entities.map { canonical(it.payload) })
             val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             assertFalse(keys.containsAlias("${accountNamespace(fixture.origin, fixture.username)}.unlock"))
-            compose.onNodeWithText("返回保险库").performClick()
+            compose.onNodeWithContentDescription("返回账号与设备").performClick()
+            compose.onNodeWithContentDescription("返回保险库").performClick()
             fixture.model { it.lock() }; fixture.unlock()
             assertEquals(before, fixture.state().entities.map { canonical(it.payload) })
         }

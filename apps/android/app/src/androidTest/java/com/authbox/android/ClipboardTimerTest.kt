@@ -29,7 +29,7 @@ class ClipboardTimerTest {
                     empty
                 }
                 fixture.model { it.lock() }
-                fixture.activity { assertFalse(it.copyCode(row.code)); assertFalse(manager.hasPrimaryClip()) }
+                fixture.activity { assertFalse(it.copyCode(row)); assertFalse(manager.hasPrimaryClip()) }
             } finally {
                 fixture.activity {
                     val current = manager.primaryClip

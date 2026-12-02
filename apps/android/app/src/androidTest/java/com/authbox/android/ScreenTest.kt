@@ -56,12 +56,21 @@ class ScreenTest {
             waitStage(Stage.RESUMED)
             instrumentation.runOnMainSync { assertTrue(current.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
             compose.onNodeWithText("AuthBox").assertIsDisplayed()
+            compose.waitUntil(15000) { compose.onAllNodesWithText("离线解锁").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput(fixture.getString("password"))
             compose.onNodeWithText("离线解锁").performScrollTo().performClick()
             compose.waitUntil(15000) { compose.onAllNodesWithText("fixture@example.invalid").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("fixture@example.invalid"))
             compose.onNodeWithText("fixture@example.invalid").assertIsDisplayed()
-            compose.onNodeWithText("工作 · 测试").assertExists()
+            compose.onNodeWithText("测试").assertExists()
+            compose.onNode(hasText("工作", substring = true) and hasAnyAncestor(hasTestTag("accounts"))).assertExists()
+            val groups = compose.onNodeWithTag("group-filters")
+            groups.performScrollToNode(hasText("未分组"))
+            compose.onNode(hasText("未分组") and hasAnyAncestor(hasTestTag("group-filters"))).performClick()
+            compose.onNodeWithText("fixture@example.invalid").assertDoesNotExist()
+            groups.performScrollToNode(hasText("工作"))
+            compose.onNode(hasText("工作") and hasAnyAncestor(hasTestTag("group-filters"))).performClick()
+            compose.onNodeWithText("fixture@example.invalid").assertIsDisplayed()
             compose.onNodeWithText("搜索账号或分组").performTextInput("不存在的账号")
             compose.onNodeWithText("fixture@example.invalid").assertDoesNotExist()
             compose.onNodeWithText("搜索账号或分组").performTextClearance()

@@ -37,8 +37,9 @@ class AutoSyncScreenTest {
             compose.waitUntil(15000) { fixture.state().revision == 3L && !fixture.state().busy }
             assertTrue(fixture.state().autoSync.lastSuccessAt != null)
             assertTrue(fixture.state().entities.any { it.payload.optString("name") == "自动拉取分组" })
+            compose.onNodeWithContentDescription("保险库菜单").performClick()
             compose.onNodeWithText("分组与标签").performClick()
-            compose.onNodeWithText("自动拉取分组").performClick()
+            compose.onNode(hasText("自动拉取分组") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("重命名").performTextReplacement("自动提交分组")
             compose.onNodeWithText("保存名称").performClick()
             compose.waitUntil(10000) { fixture.state().pending && !fixture.state().busy }
@@ -50,7 +51,9 @@ class AutoSyncScreenTest {
             compose.onNodeWithText("完成").performClick()
             compose.waitUntil(15000) { fixture.state().revision == 4L && !fixture.state().pending && !fixture.state().busy }
             assertEquals("自动提交分组", fixture.state().entities.single { it.type == "group" }.payload.getString("name"))
-            compose.onNodeWithText("账号与设备").performClick()
+            compose.onNodeWithContentDescription("账号与设备").performClick()
+            compose.onNodeWithTag("security").performScrollToNode(hasText("同步设置"))
+            compose.onNodeWithText("同步设置").performClick()
             val checked = AtomicInteger()
             api.beforeHead = { checked.incrementAndGet() }
             compose.onNodeWithTag("security").performScrollToNode(hasText("立即检查并同步"))
