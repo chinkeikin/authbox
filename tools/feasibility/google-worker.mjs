@@ -1,5 +1,5 @@
 import { createLocalJWKSet } from 'jose';
-import { createGoogleVerifier } from './google-verifier.mjs';
+import { createGoogleVerifier } from '../../services/api/src/google.mjs';
 
 export default {
   async fetch(request, env) {

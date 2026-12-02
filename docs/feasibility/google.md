@@ -11,3 +11,11 @@
 本次没有使用真实 Google 用户令牌，也没有完成浏览器授权回调。真实 OAuth 客户端、回调地址、一次性 nonce 消费、账号绑定与解绑属于后续集成条件。当前不能把该项描述为“Google 快捷登录已可用”。
 
 复现命令为 `npm run verify:google`；报告位于 `.cache/feasibility/google/report.json`，不保存测试私钥或令牌。依据：[Google 令牌验证](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)、[jose 验证接口](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md)。
+
+## 服务端授权模块，2026-12-02
+
+验证器迁入 `services/api/src/google.mjs`。服务端以固定 Google 端点发起授权码流程，使用独立随机 state、nonce 和 S256 PKCE。Client Secret 只用于服务端交换授权码。身份主键使用规范化的 issuer 和 subject，已验证的邮箱只供展示。
+
+Node WebCrypto 和本地 workerd 各通过 24 项令牌校验。Node 中用合成传输验证授权地址、PKCE、授权码交换、nonce 对应关系和 Google 错误响应。真实登录还需要平台路由、一次性授权事务、账户与设备权限联动以及 Google 授权验证。[Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+
+联调时在 Google Auth Platform 创建 Web application 类型的 OAuth 客户端。个人 Google 账号使用 External / Testing。将测试环境的 HTTPS 回调地址加入 Authorized redirect URIs，将 Client ID 和 Client Secret 写入本机忽略的 `.env.google`，以 `.env.google.example` 为模板。测试环境拟使用 `https://authbox-google-check.cjxin.com/v1/auth/google/callback`。正式环境单独配置。[Google OAuth 应用状态](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)
