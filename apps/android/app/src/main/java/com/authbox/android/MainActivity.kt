@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable private fun AuthBoxScreen(model: AuthBoxViewModel, backups: BackupViewModel) {
     val state by model.state.collectAsState()
+    val google by model.google.collectAsState()
     val backupState by backups.state.collectAsState()
     var origin by remember { mutableStateOf(model.initialOrigin) }
     var username by remember { mutableStateOf(model.initialUsername) }
@@ -138,6 +139,17 @@ class MainActivity : ComponentActivity() {
     val images = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected -> model.setImportInteraction(false); pendingImages = selected }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val activity = LocalContext.current as MainActivity
+    var googleEnabled by remember { mutableStateOf(false) }
+    LaunchedEffect(origin) {
+        googleEnabled = false
+        if (origin.startsWith("https://")) {
+            delay(350)
+            googleEnabled = model.googleEnabled(origin)
+        }
+    }
+    val openGoogle: (Uri) -> Boolean = { uri ->
+        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); true }.getOrDefault(false)
+    }
     SideEffect {
         model.setSyncScreenAllowed(!settings && !files && !syncReview && !recovery && !registration)
         activity.setSensitiveScreen(settings || syncReview || recovery || registration || (files && !local))
@@ -202,7 +214,12 @@ class MainActivity : ComponentActivity() {
             { settings = false; files = true }, model::setAutoSync, model::retryAutoSync,
             { activity.requestQuick(false, true, origin, username) }, { model.disableQuick(origin, username) },
             { secret, purpose, password -> model.prepareRotation(origin, username, secret, purpose, password) },
-            { id, saved -> model.confirmRotation(origin, username, id, saved) }, { model.cancelRotation(origin, username) })
+            { id, saved -> model.confirmRotation(origin, username, id, saved) }, { model.cancelRotation(origin, username) },
+            googleControls = {
+                GoogleBindingPanel(google, !state.busy, { model.readGoogleBinding(origin, username) },
+                    { model.startGoogle(origin, username, false, it, openGoogle) }, { model.checkGoogle(origin, username, true) },
+                    { model.confirmGoogleBinding(origin, username) }, { model.unbindGoogle(origin, username, it) }, model::cancelGoogle)
+            })
         return
     }
     if (state.unlocked) {
@@ -229,6 +246,13 @@ class MainActivity : ComponentActivity() {
             Text("使用本机已有设备身份重新登录", Modifier.padding(top = 12.dp))
         }
         Button(onClick = { val secret = password; password = ""; model.login(origin, username, secret, existing) }, enabled = !state.busy) { Text("登录") }
+        if (google.loginPending) {
+            OutlinedButton({ model.checkGoogle(origin, username, false) }, enabled = !state.busy) { Text("检查 Google 授权结果") }
+            TextButton(model::cancelGoogle, enabled = !state.busy) { Text("取消 Google 登录") }
+        } else if (googleEnabled) {
+            OutlinedButton({ model.startGoogle(origin, username, existing || state.role == "manager", launch = openGoogle) },
+                enabled = !state.busy && username.matches(Regex("[a-z][a-z0-9_]{2,31}"))) { Text("使用 Google 登录") }
+        }
         if (state.role == "reader") Text("当前设备只有只读权限，需要已授权管理设备批准后重新登录。")
         if (state.role != null) Text("设备权限：${state.role} · 云端版本：${state.revision ?: "未下载"}")
         Row { Checkbox(recoveryUnlock, { recoveryUnlock = it; vaultPassword = "" }); Text("使用保险库恢复密钥 ABR1", Modifier.padding(top = 12.dp)) }

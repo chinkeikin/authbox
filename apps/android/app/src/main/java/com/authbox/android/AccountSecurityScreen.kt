@@ -40,7 +40,7 @@ private fun validLoginPassword(value: String) = value.toByteArray(Charsets.UTF_8
     autoSync: ((Boolean) -> Unit)? = null, retrySync: (() -> Unit)? = null,
     enableQuick: (() -> Unit)? = null, disableQuick: (() -> Unit)? = null,
     prepareRotation: ((String, String, String) -> Unit)? = null, confirmRotation: ((String, Boolean) -> Unit)? = null,
-    cancelRotation: (() -> Unit)? = null) {
+    cancelRotation: (() -> Unit)? = null, googleControls: (@Composable () -> Unit)? = null) {
     var password by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Pair<DeviceInfo, Boolean>?>(null) }
     var saved by remember { mutableStateOf(false) }
@@ -99,6 +99,7 @@ private fun validLoginPassword(value: String) = value.toByteArray(Charsets.UTF_8
                 OutlinedButton(generate, enabled = manager) { Text("生成新账号恢复码") }
                 Text("账号恢复码用于重设登录密码并撤销旧设备，不能解密保险库。新码确认生效前旧码仍有效；确认后所有旧码作废。")
             }
+            if (state.role == "manager" && googleControls != null) item { googleControls() }
             if (state.recovery.size == 8 && state.recovery.all { it.startsWith("ABAC1-") }) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("请离线保存这 8 个新码，每个只能用一次。离开应用后不再显示。")
@@ -119,6 +120,52 @@ private fun validLoginPassword(value: String) = value.toByteArray(Charsets.UTF_8
                 else "目标设备将不能继续联网同步；离线已取得的密钥无法远程擦除。") },
             confirmButton = { TextButton({ target = null; update(device.id, approve) }, enabled = manager) { Text("确认操作") } },
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
+    }
+}
+
+@Composable internal fun GoogleBindingPanel(state: GoogleUiState, enabled: Boolean, refresh: () -> Unit,
+    start: (String) -> Unit, check: () -> Unit, confirm: () -> Unit, unbind: (String) -> Unit, cancel: () -> Unit) {
+    var passwordAction by remember { mutableStateOf<String?>(null) }
+    val binding = state.binding
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Google 快捷登录", style = MaterialTheme.typography.titleMedium)
+        when {
+            state.bindingPending -> {
+                val email = state.confirmedEmail
+                if (email == null) {
+                    OutlinedButton(check, enabled = enabled) { Text("检查 Google 授权结果") }
+                } else {
+                    Text("将 $email 绑定到当前 AuthBox 账号")
+                    Button(confirm, enabled = enabled) { Text("确认绑定 Google 账号") }
+                }
+                TextButton(cancel, enabled = enabled) { Text("取消绑定") }
+            }
+            binding?.email != null -> {
+                Text("已绑定 ${binding.email}")
+                OutlinedButton({ passwordAction = "解绑 Google 账号" }, enabled = enabled) { Text("解绑 Google 账号") }
+            }
+            binding?.enabled == true -> OutlinedButton({ passwordAction = "绑定 Google 账号" }, enabled = enabled) { Text("绑定 Google 账号") }
+            binding != null -> Text("当前服务未启用 Google 登录")
+            else -> OutlinedButton(refresh, enabled = enabled) { Text("检查 Google 绑定状态") }
+        }
+    }
+    passwordAction?.let { action ->
+        var secret by remember { mutableStateOf("") }
+        CloseOnBackground { passwordAction = null }
+        AlertDialog(onDismissRequest = { passwordAction = null }, title = { Text(action) },
+            text = {
+                Column {
+                    if (action == "解绑 Google 账号") Text("解绑会撤销通过 Google 登录的会话。")
+                    SecretField(secret, { secret = it }, "当前平台登录密码")
+                }
+            }, confirmButton = {
+                TextButton({
+                    val current = secret
+                    secret = ""
+                    passwordAction = null
+                    if (action == "解绑 Google 账号") unbind(current) else start(current)
+                }, enabled = enabled && validLoginPassword(secret)) { Text("继续") }
+            }, dismissButton = { TextButton({ passwordAction = null }) { Text("取消") } })
     }
 }
 

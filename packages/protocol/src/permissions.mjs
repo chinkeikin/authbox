@@ -26,7 +26,7 @@ export function challengePayload(value) {
   uuid(value.deviceId);
   if (value.sessionId !== '') uuid(value.sessionId);
   if (typeof value.subject !== 'string' || value.subject.length < 3 || value.subject.length > 64) throw new Error('Invalid challenge subject');
-  if (![...MANAGEMENT_OPERATIONS, 'auth.register', 'auth.device-login', 'auth.recover'].includes(value.operation)) throw new Error('Invalid challenge operation');
+  if (![...MANAGEMENT_OPERATIONS, 'auth.register', 'auth.device-login', 'auth.google-device-login', 'auth.recover'].includes(value.operation)) throw new Error('Invalid challenge operation');
   unbase64url(value.requestHash, 32);
   unbase64url(value.nonce, 32);
   positive(value.expiresAt);

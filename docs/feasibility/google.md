@@ -21,3 +21,5 @@ Node WebCrypto 和本地 workerd 各通过 24 项令牌校验。Node 中用合�
 联调时在 Google Auth Platform 创建 Web application 类型的 OAuth 客户端。个人 Google 账号使用 External / Testing。将测试环境的 HTTPS 回调地址加入 Authorized redirect URIs，将 Client ID 和 Client Secret 写入本机忽略的 `.env.google`，以 `.env.google.example` 为模板。测试环境拟使用 `https://authbox-google-check.cjxin.com/v1/auth/google/callback`。正式环境单独配置。[Google OAuth 应用状态](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)
 
 服务端路由接入后，使用实际本地 workerd 和 SQLite DO，替换 Google HTTPS 响应为测试签名令牌。`npm run test:api:google` 通过 58 项请求检查，覆盖授权事务与浏览器对应、拒绝重用、绑定隔离、邮箱相同但 Google 身份不同、只读权限、解绑撤销刷新后的会话、独立密码会话保留。真实 Google 授权和真机及浏览器入口另行验证。[Google 同步服务协议](../sync-api-v1.md)
+
+接入客户端后，Chrome 158 通过回环 HTTPS 的跨站授权、回调 Cookie、重新打开扩展、领取只读会话及另输密码解锁。授权方使用合成令牌。Android Google 入口已通过开发包、测试包编译和 Lint。新增已有 Android 设备签名重新登录与解绑自身 Google 会话的服务端检查后，本地用例为 66 项。新版 APK 的 OnePlus 安装及真实 Google 账号授权仍待实测。[第一版剩余工作](../remaining-work.md)

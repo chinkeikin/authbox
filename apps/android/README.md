@@ -48,6 +48,12 @@ adb -s <PHB110序列号> shell am instrument -w -e class com.authbox.android.Key
 
 `SecurityScreenTest` 使用合成账号验证确认条件和后台清理；`CloudSecurityTest` 在临时免费服务验证真实 Keystore 授权、密码与恢复流程，测试期间正常打开应用并仅给测试窗口加保持亮屏标志，结束后关闭。结果和未验收边界见[账号安全记录](../../docs/android-security-results.md)。
 
+## Google 绑定与快捷登录
+
+管理设备在“账号与设备”中选择“检查 Google 绑定状态”。配置 Google 的服务会提供绑定入口。输入当前平台密码后在系统浏览器完成授权，再返回 AuthBox 检查结果，核对并确认邮箱。解绑需要再次输入当前平台密码，会撤销使用 Google 签发的会话。账号恢复会同时清除 Google 绑定。
+
+在登录页填写已有的平台账号，再点“使用 Google 登录”。浏览器授权后回到 AuthBox 检查结果，并单独解锁保险库。使用已授权手机重新登录时可选择“使用本机已有设备身份重新登录”，服务端仍校验 Keystore 签名。新设备通过快捷登录取得只读权限。授权流程在内存保留，进程重启后可重新发起。
+
 ## 可重复验证
 
 从仓库根目录运行 `npm run verify:android:app:fixtures` 生成公开合成协议数据，再构建 APK。设置 `AUTHBOX_ANDROID_SERIAL` 与 `ANDROID_HOME` 后运行 `npm run verify:android:app:protocol`，Node 会验证 Android 输出并删除手机上的测试输出文件。

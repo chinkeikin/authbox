@@ -195,6 +195,75 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         save(state.copy().apply { remove("recoveryDeviceId") })
     }
 
+    @Synchronized internal fun startGoogleLogin(): GoogleAuthorization = GoogleAuthorization.read(api.origin,
+        api.request("/v1/auth/google/start", obj("deviceName" to "AuthBox Android", "publicKey" to box.publicKey())))
+
+    @Synchronized internal fun finishGoogleLogin(flow: GoogleAuthorization, existing: Boolean): Boolean {
+        val identity = state.optString("recoveryDeviceId").ifEmpty { deviceId() }
+        val payload = flow.payload()
+        if (existing) {
+            val context = obj("username" to username, "deviceId" to identity, "flowId" to flow.flowId)
+            val proof = publicProof("auth.google-device-login", context, deviceId = identity)
+            payload.put("username", username).put("deviceId", identity).put("proof", proof)
+        }
+        val encoded = api.request("/v1/auth/google/complete", payload)
+        val result = JSONObject(encoded)
+        if (result.optString("status") == "pending") return false
+        val role = text(result.getJSONObject("device"), "role")
+        val user = text(result.getJSONObject("user"), "username")
+        if (user != username || (!existing && role != "reader")) {
+            val access = text(result.getJSONObject("session"), "accessToken")
+            runCatching { api.request("/v1/auth/logout", obj(), access) }
+            error("所选 Google 账号与平台账号不匹配，请核对后重试")
+        }
+        if (existing) require(text(result.getJSONObject("device"), "id") == identity) { "Google 登录返回的设备身份不匹配" }
+        state.optJSONObject("auth")?.let { prior ->
+            require(text(prior.getJSONObject("user"), "id") == text(result.getJSONObject("user"), "id")) { "平台账号身份已变化" }
+        }
+        lock()
+        acceptAuth(encoded, identity)
+        save(state.copy().apply { remove("recoveryDeviceId"); remove("refreshUncertain") })
+        return true
+    }
+
+    @Synchronized internal fun googleBinding(): GoogleBinding {
+        val result = JSONObject(api.request("/v1/account/google/status", access = managerAccess()))
+        return GoogleBinding(result.getBoolean("enabled"), result.optJSONObject("binding")?.let { text(it, "email") })
+    }
+
+    @Synchronized internal fun startGoogleBinding(password: String): GoogleAuthorization {
+        checkLoginPassword(password)
+        return GoogleAuthorization.read(api.origin, api.request("/v1/account/google/start", obj("password" to password), managerAccess()))
+    }
+
+    @Synchronized internal fun previewGoogleBinding(flow: GoogleAuthorization): String? {
+        val result = JSONObject(api.request("/v1/account/google/preview", flow.payload(), managerAccess()))
+        return if (result.optString("status") == "pending") null else text(result, "email")
+    }
+
+    @Synchronized internal fun bindGoogle(flow: GoogleAuthorization, confirmedEmail: String): GoogleBinding {
+        val payload = flow.payload()
+        val token = managerAccess()
+        val proof = managementProof("google.bind", payload, token)
+        val result = JSONObject(api.request("/v1/account/google/bind", obj("payload" to payload, "proof" to proof), token))
+        require(text(result, "email") == confirmedEmail) { "绑定已提交，请刷新状态后核对 Google 账号" }
+        return GoogleBinding(true, confirmedEmail)
+    }
+
+    @Synchronized internal fun unbindGoogle(password: String): GoogleBinding {
+        checkLoginPassword(password)
+        val payload = obj()
+        val token = managerAccess()
+        val proof = managementProof("google.unbind", payload, token)
+        val result = JSONObject(api.request("/v1/account/google/unbind", obj("payload" to payload, "proof" to proof, "password" to password), token))
+        require(result.getBoolean("unbound"))
+        if (result.getBoolean("sessionRevoked")) {
+            save(state.copy().apply { remove("auth"); remove("refreshUncertain") })
+            lock()
+        }
+        return GoogleBinding(result.getBoolean("enabled"), null)
+    }
+
     @Synchronized fun prepareRegistration(vaultPassword: String): Pair<String, List<String>> {
         requireNewAccount()
         val created = VaultCrypto.create(vaultPassword)

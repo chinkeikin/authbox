@@ -33,7 +33,7 @@
 
 ## Google 和 NAS
 
-- Google 服务端已在本地 SQLite DO 验证一次性回调、绑定/解绑和会话撤销。继续接入 Android，然后用 Google 测试项目做双端真实授权联调。配置和验证范围见 [Google 验证记录](feasibility/google.md)。
+- Google 登录已接入服务端、Android 和 Chrome。下一步在指定 OnePlus 安装开发包，并使用 Google 测试项目与 Cloudflare 免费测试域名进行双端真实授权、解绑和回归。配置与验证范围见 [Google 验证记录](feasibility/google.md)。
 - NAS 专用 backup_reader 凭据的签发、撤销、轮换及只读接口；账号恢复时同步撤销旧备份凭据。
 - NAS 定时主动 HTTPS 拉取、固定版本下载、校验、原子落盘、互斥和保留策略、失败状态。此前只验证网络与样本拉取。
 

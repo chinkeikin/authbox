@@ -120,11 +120,22 @@ try {
   await call('/v1/vault/commit', {}, { token: session.session.accessToken, status: 403 });
   await call(`${binding}/status`, undefined, { token: session.session.accessToken, status: 403 });
   const refreshed = (await call('/v1/auth/refresh', { refreshToken: session.session.refreshToken })).value;
-  const unbindProof = await managedProof('google.unbind', {}, first);
-  await call(`${binding}/unbind`, { password: 'incorrect password', payload: {}, proof: unbindProof }, { token, status: 401 });
-  await call(`${binding}/unbind`, { password: apiFixturePassword, payload: {}, proof: unbindProof }, { token });
+  const { value: existingFlow } = await call(`${login}/start`, { deviceName: 'Synthetic Android', publicKey: first.manager.value.publicKey });
+  await authorize(existingFlow, 'subject-one');
+  const existingContext = { username: first.user.username, deviceId: first.device.id, flowId: existingFlow.flowId };
+  const { value: existingChallenge } = await call('/v1/auth/challenge', { operation: 'auth.google-device-login', requestHash: await hash(existingContext),
+    username: first.user.username, deviceId: first.device.id, invite: null });
+  const existingProof = { id: existingChallenge.id, signature: await signChallenge(first.manager.keys.privateKey, existingChallenge.payload) };
+  const { value: existingSession } = await call(`${login}/complete`, { ...client(existingFlow), ...existingContext, proof: existingProof });
+  assert.deepEqual(existingSession.device, first.device);
+  const existingToken = existingSession.session.accessToken;
+  const unbindProof = await managedProof('google.unbind', {}, { ...existingSession, manager: first.manager });
+  await call(`${binding}/unbind`, { password: 'incorrect password', payload: {}, proof: unbindProof }, { token: existingToken, status: 401 });
+  assert.deepEqual((await call(`${binding}/unbind`, { password: apiFixturePassword, payload: {}, proof: unbindProof }, { token: existingToken })).value,
+    { unbound: true, sessionRevoked: true, enabled: true });
   assert.equal((await call(`${binding}/status`, undefined, { token })).value.binding, null);
   await call('/v1/vault/head', undefined, { token: refreshed.session.accessToken, status: 401 });
+  await call('/v1/vault/head', undefined, { token: existingSession.session.accessToken, status: 401 });
   await call('/v1/auth/refresh', { refreshToken: refreshed.session.refreshToken }, { status: 401 });
   await call('/v1/vault/head', undefined, { token: independentToken });
   console.log(JSON.stringify({ checks: count, environment: 'local workerd with SQLite DO and synthetic signed Google identities' }));

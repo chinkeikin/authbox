@@ -15,6 +15,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 data class AccountRow(val id: String, val title: String, val account: String, val group: String, val code: String, val favorite: Boolean)
+internal data class GoogleUiState(val binding: GoogleBinding? = null, val loginPending: Boolean = false,
+    val bindingPending: Boolean = false, val confirmedEmail: String? = null)
+private data class GoogleAttempt(val origin: String, val username: String, val flow: GoogleAuthorization, val existing: Boolean, val binding: Boolean)
 data class ScreenState(val busy: Boolean = false, val message: String = "请配置服务地址并登录", val role: String? = null,
     val unlocked: Boolean = false, val pending: Boolean = false, val revision: Long? = null,
     val rows: List<AccountRow> = emptyList(), val recovery: List<String> = emptyList(),
@@ -41,6 +44,9 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     val initialUsername: String = preferences.getString("username", "") ?: ""
     private val mutable = MutableStateFlow(ScreenState(autoSync = AutoSyncInfo(enabled = syncEnabled)))
     val state = mutable.asStateFlow()
+    private val mutableGoogle = MutableStateFlow(GoogleUiState())
+    internal val google = mutableGoogle.asStateFlow()
+    private var googleAttempt: GoogleAttempt? = null
     @Volatile private var repository: AccountRepository? = null
     @Volatile private var foreground = true
     @Volatile private var generation = 0
@@ -88,6 +94,10 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
                     is ApiFailure -> when {
                         error.code == "invalid_credentials" -> "账号、密码、恢复码或设备身份不正确"
                         error.code == "invalid_invite" -> "注册邀请码无效或已使用"
+                        error.code == "google_not_linked" -> "该 Google 账号还未绑定 AuthBox"
+                        error.code == "google_already_linked" -> "该 Google 账号或平台账号已有绑定"
+                        error.code == "google_unavailable" -> "当前服务未启用 Google 登录"
+                        error.code in setOf("google_authorization_failed", "invalid_google_flow") -> "Google 授权未完成或已失效，请重新发起"
                         error.status == 401 -> "登录已失效，请重新登录"
                         error.status == 403 -> "当前设备未获授权，或设备签名已失效"
                         error.status == 429 -> "请求过于频繁，请稍后再试"
@@ -109,7 +119,10 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
             mutable.value = if (foreground && epoch == generation) snapshot.copy(message = message, recovery = materials ?: emptyList())
                 else snapshot.copy(message = message, unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(), registrationMaterialId = null,
                     history = null, review = null, savedVersions = emptyList(), importPreview = ImportPreview())
-            if (switched) mutable.value = mutable.value.copy(autoSync = AutoSyncInfo(enabled = syncEnabled))
+            if (switched) {
+                mutable.value = mutable.value.copy(autoSync = AutoSyncInfo(enabled = syncEnabled))
+                mutableGoogle.value = mutableGoogle.value.copy(binding = null)
+            }
             if (switched || (success && resumeSync)) schedule.reset(SystemClock.elapsedRealtime())
             else if (success) schedule.wake(SystemClock.elapsedRealtime())
             updateSyncStatus()
@@ -140,7 +153,102 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun login(origin: String, user: String, password: String, existing: Boolean) = perform(origin, user, true) { it.login(password, existing); null }
+    fun login(origin: String, user: String, password: String, existing: Boolean) {
+        cancelGoogle()
+        perform(origin, user, true) { it.login(password, existing); null }
+    }
+
+    internal suspend fun googleEnabled(origin: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching { ApiClient(origin).googleEnabled() }.getOrDefault(false)
+    }
+
+    internal fun readGoogleBinding(origin: String, user: String) {
+        var binding: GoogleBinding? = null
+        perform(origin, user, completion = { if (it) mutableGoogle.value = mutableGoogle.value.copy(binding = binding) }) {
+            binding = it.googleBinding()
+            null
+        }
+    }
+
+    internal fun startGoogle(origin: String, user: String, existing: Boolean, password: String? = null, launch: (Uri) -> Boolean) {
+        var authorization: GoogleAuthorization? = null
+        perform(origin, user, completion = { success ->
+            val flow = authorization
+            if (success && flow != null) {
+                googleAttempt = GoogleAttempt(origin, user, flow, existing, password != null)
+                mutableGoogle.value = mutableGoogle.value.copy(loginPending = password == null, bindingPending = password != null, confirmedEmail = null)
+                if (launch(flow.launchUri)) googleMessage("完成浏览器授权后，返回 AuthBox 检查结果")
+                else { cancelGoogle(); googleMessage("无法打开系统浏览器") }
+            }
+        }) {
+            authorization = if (password == null) it.startGoogleLogin() else it.startGoogleBinding(password)
+            null
+        }
+    }
+
+    private fun googleFlow(origin: String, user: String, binding: Boolean): GoogleAttempt? {
+        val attempt = googleAttempt
+        if (attempt != null && attempt.origin == origin && attempt.username == user && attempt.binding == binding && attempt.flow.active()) return attempt
+        cancelGoogle()
+        googleMessage("Google 授权已过期或账号已切换，请重新发起")
+        return null
+    }
+
+    internal fun checkGoogle(origin: String, user: String, binding: Boolean) {
+        val attempt = googleFlow(origin, user, binding) ?: return
+        var email: String? = null
+        var loggedIn = false
+        var expired = false
+        perform(origin, user, resumeSync = !binding, completion = { success ->
+            if (expired) cancelGoogle()
+            if (success) {
+                if (loggedIn) { cancelGoogle(); googleMessage("Google 登录成功，请解锁保险库") }
+                else if (email != null) { mutableGoogle.value = mutableGoogle.value.copy(confirmedEmail = email); googleMessage("请核对 Google 邮箱并确认绑定") }
+                else googleMessage("Google 授权仍在等待，请在浏览器中完成授权")
+            }
+        }) {
+            try {
+                if (binding) email = it.previewGoogleBinding(attempt.flow) else loggedIn = it.finishGoogleLogin(attempt.flow, attempt.existing)
+            } catch (error: ApiFailure) {
+                expired = error.status == 401 && error.code != "unauthorized"
+                throw error
+            }
+            null
+        }
+    }
+
+    internal fun confirmGoogleBinding(origin: String, user: String) {
+        val email = mutableGoogle.value.confirmedEmail ?: return
+        val attempt = googleFlow(origin, user, true) ?: return
+        var binding: GoogleBinding? = null
+        perform(origin, user, completion = { if (it) {
+            cancelGoogle()
+            mutableGoogle.value = mutableGoogle.value.copy(binding = binding)
+            googleMessage("已绑定 Google 账号")
+        } }) {
+            binding = it.bindGoogle(attempt.flow, email)
+            null
+        }
+    }
+
+    internal fun unbindGoogle(origin: String, user: String, password: String) {
+        var binding: GoogleBinding? = null
+        perform(origin, user, completion = { if (it) {
+            cancelGoogle()
+            mutableGoogle.value = mutableGoogle.value.copy(binding = binding)
+            googleMessage("已解绑并撤销 Google 登录会话")
+        } }) {
+            binding = it.unbindGoogle(password)
+            null
+        }
+    }
+
+    internal fun cancelGoogle() {
+        googleAttempt = null
+        mutableGoogle.value = mutableGoogle.value.copy(loginPending = false, bindingPending = false, confirmedEmail = null)
+    }
+
+    private fun googleMessage(message: String) { mutable.value = mutable.value.copy(message = message) }
     internal fun prepareQuick(origin: String, user: String, enable: Boolean, ready: (QuickUnlockRequest) -> Unit) {
         var request: QuickUnlockRequest? = null
         perform(origin, user, completion = { success -> if (success && request != null) ready(request!!) else request?.close() }) {
@@ -184,7 +292,10 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     fun exportSavedVersion(origin: String, user: String, id: String) = perform(origin, user) { preparedExport = it.exportSavedVersion(id); null }
     fun deleteSavedVersion(origin: String, user: String, id: String, confirmed: Boolean) = perform(origin, user) { it.deleteSavedVersion(id, confirmed); null }
     fun refresh(origin: String, user: String) = perform(origin, user) { it.refresh(); null }
-    fun logout(origin: String, user: String) = perform(origin, user) { it.logout(); null }
+    fun logout(origin: String, user: String) {
+        cancelGoogle()
+        perform(origin, user) { it.logout(); null }
+    }
     fun loadDevices(origin: String, user: String) = perform(origin, user) { devices = it.devices(); null }
     fun updateDevice(origin: String, user: String, id: String, approve: Boolean) = perform(origin, user) {
         it.updateDevice(id, approve); devices = if (it.role() == "manager") it.devices() else emptyList(); null
@@ -199,8 +310,13 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         val codes = mutable.value.recovery.toList()
         perform(origin, user) { it.rotateRecoveryCodes(codes, saved); null }
     }
-    fun recover(origin: String, user: String, code: String, password: String, confirmed: Boolean) = perform(origin, user) {
-        it.recover(code, password, confirmed); devices = emptyList(); null
+    fun recover(origin: String, user: String, code: String, password: String, confirmed: Boolean) {
+        cancelGoogle()
+        perform(origin, user, completion = { if (it) mutableGoogle.value = mutableGoogle.value.copy(binding = null) }) {
+            it.recover(code, password, confirmed)
+            devices = emptyList()
+            null
+        }
     }
     private fun registrationMaterials(active: AccountRepository, materials: Pair<String, List<String>>, target: Uri?, epoch: Int): List<String> {
         val kit = active.registrationKit(materials)
@@ -272,6 +388,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         updateSyncStatus()
     }
     fun onHidden(graceMillis: Long = 0) {
+        mutableGoogle.value = mutableGoogle.value.copy(confirmedEmail = null)
         val state = mutable.value
         val retain = graceMillis in 1..60000 && !state.busy && state.unlocked && !interacting && !importing && state.recovery.isEmpty() &&
             !state.hasReview && state.importPreview.received == 0 && state.registration == null && preparedExport == null

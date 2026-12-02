@@ -269,7 +269,11 @@ export class InstallationStore {
       if (body.publicKey) await input(() => crypto.subtle.importKey('jwk', body.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']));
       return json(await this.google.begin('login', null, body.deviceName, body.publicKey === null ? null : canonical(body.publicKey)));
     }
-    await input(() => fields(body, ['flowId', 'clientProof']));
+    const existing = Object.hasOwn(body ?? {}, 'deviceId');
+    await input(() => {
+      fields(body, existing ? ['flowId', 'clientProof', 'username', 'deviceId', 'proof'] : ['flowId', 'clientProof']);
+      if (existing) { username(body.username); uuid(body.deviceId); }
+    });
     const flow = await this.google.find(body, 'login');
     this.rate([[`google:poll:${flow.id}`, 30]]);
     if (flow.status === 'pending' || flow.status === 'exchanging') return json({ status: 'pending' }, 202);
@@ -277,11 +281,20 @@ export class InstallationStore {
     const user = this.one(`SELECT u.* FROM users u JOIN google_identities g ON g.user_id = u.id
       WHERE g.issuer = ? AND g.subject = ? AND g.bound_at <= ?`, flow.issuer, flow.subject, flow.created_at);
     need(user, 401, 'google_not_linked');
-    const device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: flow.public_key ? JSON.parse(flow.public_key) : null, role: 'reader' };
+    let device;
+    let proof;
+    if (existing) {
+      device = this.one('SELECT * FROM devices WHERE id = ? AND user_id = ? AND revoked = 0', body.deviceId, user.id);
+      need(user.username === body.username && device?.public_key && device.public_key === flow.public_key, 401, 'invalid_credentials');
+      const context = { username: body.username, deviceId: body.deviceId, flowId: body.flowId };
+      proof = await this.proof(body.proof, { subject: user.username, deviceId: device.id, sessionId: '',
+        operation: 'auth.google-device-login', requestHash: await requestHash(context) }, JSON.parse(device.public_key));
+    } else device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: flow.public_key ? JSON.parse(flow.public_key) : null, role: 'reader' };
     const session = await this.newSession(user.id, device.id);
     this.ctx.storage.transactionSync(() => {
       this.google.consume(flow);
-      this.addDevice(user.id, device, device.role);
+      if (proof) this.consume(proof);
+      else this.addDevice(user.id, device, device.role);
       this.saveSession(session);
       this.sql.exec('INSERT INTO google_sessions VALUES (?)', session.id);
     });
@@ -310,8 +323,9 @@ export class InstallationStore {
       const user = this.one('SELECT password_hash FROM users WHERE id = ?', principal.user_id);
       need(await checkPassword(body.password, user?.password_hash), 401, 'invalid_credentials');
       if (operation === 'google.unbind') return json(await this.managed(principal, operation, body, () => {
+        const sessionRevoked = Boolean(this.one('SELECT session_id FROM google_sessions WHERE session_id = ?', principal.id));
         this.unlinkGoogle(principal.user_id);
-        return { unbound: true };
+        return { unbound: true, sessionRevoked, enabled: Boolean(this.google.provider) };
       }));
       need(!this.one('SELECT user_id FROM google_identities WHERE user_id = ?', principal.user_id), 409, 'google_already_linked');
       this.permit(await this.authenticate(request), operation);
@@ -352,7 +366,9 @@ export class InstallationStore {
         fields(body, ['operation', 'username', 'deviceId', 'requestHash', 'invite']);
         uuid(body.deviceId); unbase64url(body.requestHash, 32);
       });
-      need(['auth.register', 'auth.device-login', 'auth.recover'].includes(body.operation), 400, 'invalid_operation');
+      const operations = ['auth.register', 'auth.device-login', 'auth.recover'];
+      if (this.google.provider) operations.push('auth.google-device-login');
+      need(operations.includes(body.operation), 400, 'invalid_operation');
       if (body.operation === 'auth.register') await this.invitation(body.invite);
       else need(body.invite === null, 400, 'invalid_request');
       return json(await this.makeChallenge(body.username, body.deviceId, '', body.operation, body.requestHash));
