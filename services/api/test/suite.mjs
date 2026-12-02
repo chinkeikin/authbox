@@ -55,6 +55,8 @@ export async function runApiSuite(dispatch, { origin, fixtureToken, invites, onC
   }
 
   await call('health', '/health');
+  assert.deepEqual((await call('optional-google-disabled', '/v1/auth/google/status')).value, { enabled: false });
+  await call('disabled-google-start', '/v1/auth/google/start', { payload: { deviceName: 'Synthetic Chrome', publicKey: null }, expected: 503 });
   await call('unauthorized', '/v1/vault/head', { expected: 401 });
   await call('wrong-origin', '/health', { headers: { Origin: 'https://evil.invalid' }, expected: 403 });
   assert.equal((await call('allowed-origin', '/health', { headers: { Origin: 'https://client.example.invalid' } })).headers.get('Access-Control-Allow-Origin'), 'https://client.example.invalid');

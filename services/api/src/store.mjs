@@ -4,6 +4,7 @@ import { loginPassword, username } from '../../../packages/protocol/src/business
 import { base64url, canonical, fields, randomBytes, sha256, unbase64url, utf8, uuid } from '../../../packages/protocol/src/encoding.mjs';
 import { authorize, challengePayload, MANAGEMENT_OPERATIONS, publicDeviceKey, verifyChallenge } from '../../../packages/protocol/src/permissions.mjs';
 import { validateCommit, validateTransition } from '../../../packages/protocol/src/sync.mjs';
+import { GoogleFlows } from './google-flow.mjs';
 import { checkPassword, hashPassword } from './password.mjs';
 import { ApiError, discardBody, failure, input, json, readJson, requireCondition as need } from './http.mjs';
 import { schema } from './schema.mjs';
@@ -33,6 +34,7 @@ export class InstallationStore {
     if (!Array.isArray(this.invites) || this.invites.length > 16 || new Set(this.invites).size !== this.invites.length) throw new Error('Invalid invite configuration');
     for (const hash of this.invites) unbase64url(hash, 32);
     this.sql.exec(schema);
+    this.google = new GoogleFlows(this);
     if (this.sql.exec('SELECT version FROM app_meta').toArray().some((row) => row.version !== 1)) throw new Error('Unsupported database version');
     for (const hash of this.invites) this.sql.exec('INSERT OR IGNORE INTO invitations(hash) VALUES (?)', hash);
   }
@@ -42,6 +44,11 @@ export class InstallationStore {
   count(query, ...bindings) { return this.one(query, ...bindings).n; }
 
   async fetch(request) {
+    const url = new URL(request.url);
+    if (url.origin === this.env.API_ORIGIN && ['/v1/auth/google/authorize', '/v1/auth/google/callback', '/v1/auth/google/return'].includes(url.pathname)) {
+      try { return await this.google.browserRoute(request, url); }
+      catch (error) { return failure(error); }
+    }
     if (this.waiters.length >= 8) { await discardBody(request); return json({ error: 'busy' }, 429); }
     if (this.locked) await new Promise((resolve) => this.waiters.push(resolve));
     else this.locked = true;
@@ -197,6 +204,7 @@ export class InstallationStore {
     const url = new URL(request.url);
     need(url.origin === this.env.API_ORIGIN, 400, 'wrong_origin');
     const path = url.pathname;
+    if (path.startsWith('/v1/auth/google/')) return this.publicGoogle(request, url);
     const publicRoutes = new Set(['/v1/auth/challenge', '/v1/auth/register', '/v1/auth/login', '/v1/auth/device-login', '/v1/auth/recover', '/v1/auth/refresh']);
     if (publicRoutes.has(path)) {
       need(request.method === 'POST' && !url.search, 405, 'method_not_allowed');
@@ -204,6 +212,7 @@ export class InstallationStore {
       return this.publicRoute(request, path, body);
     }
     const principal = await this.authenticate(request);
+    if (path.startsWith('/v1/account/google/')) return this.accountGoogle(request, url, principal);
     if (request.method === 'GET') return this.readRoute(url, principal);
     need(request.method === 'POST' && !url.search, 405, 'method_not_allowed');
     if (path === '/v1/auth/logout') {
@@ -241,6 +250,97 @@ export class InstallationStore {
       this.sql.exec('UPDATE sessions SET revoked = 1 WHERE device_id = ?', target.id);
       return { updated: true };
     }));
+  }
+
+  async publicGoogle(request, url) {
+    const path = url.pathname;
+    if (path === '/v1/auth/google/status' && request.method === 'GET' && !url.search) return json({ enabled: Boolean(this.google.provider) });
+    need(['/v1/auth/google/start', '/v1/auth/google/complete'].includes(path), 404, 'not_found');
+    need(request.method === 'POST' && !url.search, 405, 'method_not_allowed');
+    need(this.google.provider, 503, 'google_unavailable');
+    const body = await readJson(request);
+    if (path === '/v1/auth/google/start') {
+      await this.limitAuth(request, 'google:login');
+      await input(() => {
+        fields(body, ['deviceName', 'publicKey']);
+        deviceName(body.deviceName);
+        if (body.publicKey !== null) publicDeviceKey(body.publicKey);
+      });
+      if (body.publicKey) await input(() => crypto.subtle.importKey('jwk', body.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']));
+      return json(await this.google.begin('login', null, body.deviceName, body.publicKey === null ? null : canonical(body.publicKey)));
+    }
+    await input(() => fields(body, ['flowId', 'clientProof']));
+    const flow = await this.google.find(body, 'login');
+    this.rate([[`google:poll:${flow.id}`, 30]]);
+    if (flow.status === 'pending' || flow.status === 'exchanging') return json({ status: 'pending' }, 202);
+    need(flow.status === 'ready', 401, 'google_authorization_failed');
+    const user = this.one(`SELECT u.* FROM users u JOIN google_identities g ON g.user_id = u.id
+      WHERE g.issuer = ? AND g.subject = ? AND g.bound_at <= ?`, flow.issuer, flow.subject, flow.created_at);
+    need(user, 401, 'google_not_linked');
+    const device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: flow.public_key ? JSON.parse(flow.public_key) : null, role: 'reader' };
+    const session = await this.newSession(user.id, device.id);
+    this.ctx.storage.transactionSync(() => {
+      this.google.consume(flow);
+      this.addDevice(user.id, device, device.role);
+      this.saveSession(session);
+      this.sql.exec('INSERT INTO google_sessions VALUES (?)', session.id);
+    });
+    return json(this.sessionResponse(user, device, session));
+  }
+
+  async accountGoogle(request, url, principal) {
+    const path = url.pathname;
+    const operation = path === '/v1/account/google/unbind' ? 'google.unbind' : 'google.bind';
+    this.permit(principal, operation);
+    if (path === '/v1/account/google/status' && request.method === 'GET' && !url.search) {
+      const identity = this.one('SELECT email, bound_at FROM google_identities WHERE user_id = ?', principal.user_id);
+      return json({ enabled: Boolean(this.google.provider), binding: identity ? { email: identity.email, boundAt: identity.bound_at } : null });
+    }
+    need(['/v1/account/google/start', '/v1/account/google/preview', '/v1/account/google/bind', '/v1/account/google/unbind'].includes(path), 404, 'not_found');
+    need(request.method === 'POST' && !url.search, 405, 'method_not_allowed');
+    if (operation === 'google.bind') need(this.google.provider, 503, 'google_unavailable');
+    const body = await readJson(request);
+    if (path === '/v1/account/google/start' || operation === 'google.unbind') {
+      await input(() => {
+        fields(body, operation === 'google.unbind' ? ['password', 'payload', 'proof'] : ['password']);
+        loginPassword(body.password);
+        if (operation === 'google.unbind') fields(body.payload, []);
+      });
+      await this.limitAuth(request, principal.username);
+      const user = this.one('SELECT password_hash FROM users WHERE id = ?', principal.user_id);
+      need(await checkPassword(body.password, user?.password_hash), 401, 'invalid_credentials');
+      if (operation === 'google.unbind') return json(await this.managed(principal, operation, body, () => {
+        this.unlinkGoogle(principal.user_id);
+        return { unbound: true };
+      }));
+      need(!this.one('SELECT user_id FROM google_identities WHERE user_id = ?', principal.user_id), 409, 'google_already_linked');
+      this.permit(await this.authenticate(request), operation);
+      return json(await this.google.begin('bind', principal.id));
+    }
+    if (path === '/v1/account/google/preview') {
+      await input(() => fields(body, ['flowId', 'clientProof']));
+      const flow = await this.google.find(body, 'bind', principal.id);
+      this.rate([[`google:poll:${flow.id}`, 30]]);
+      if (flow.status === 'pending' || flow.status === 'exchanging') return json({ status: 'pending' }, 202);
+      need(flow.status === 'ready' && flow.email, 401, 'google_authorization_failed');
+      return json({ status: 'ready', email: flow.email });
+    }
+    await input(() => { fields(body, ['payload', 'proof']); fields(body.payload, ['flowId', 'clientProof']); });
+    const flow = await this.google.find(body.payload, 'bind', principal.id);
+    need(flow.status === 'ready' && flow.email, 401, 'google_authorization_failed');
+    return json(await this.managed(principal, operation, body, () => {
+      const conflict = this.one('SELECT user_id FROM google_identities WHERE user_id = ? OR (issuer = ? AND subject = ?)', principal.user_id, flow.issuer, flow.subject);
+      need(!conflict, 409, 'google_already_linked');
+      this.google.consume(flow);
+      this.sql.exec('INSERT INTO google_identities VALUES (?, ?, ?, ?, ?)', principal.user_id, flow.issuer, flow.subject, flow.email, this.now());
+      return { email: flow.email };
+    }));
+  }
+
+  unlinkGoogle(userId) {
+    this.sql.exec('DELETE FROM google_identities WHERE user_id = ?', userId);
+    this.sql.exec('UPDATE sessions SET revoked = 1 WHERE user_id = ? AND id IN (SELECT session_id FROM google_sessions)', userId);
+    this.sql.exec('DELETE FROM google_flows WHERE owner_session IN (SELECT id FROM sessions WHERE user_id = ?)', userId);
   }
 
   async publicRoute(request, path, body) {
@@ -352,6 +452,7 @@ export class InstallationStore {
       const changed = this.sql.exec('UPDATE recovery_codes SET used = 1 WHERE user_id = ? AND hash = ? AND used = 0 RETURNING hash', user.id, hash).toArray();
       need(changed.length === 1, 401, 'invalid_credentials');
       this.sql.exec('UPDATE users SET password_hash = ? WHERE id = ?', passwordHash, user.id);
+      this.unlinkGoogle(user.id);
       this.sql.exec('UPDATE sessions SET revoked = 1 WHERE user_id = ?', user.id);
       this.sql.exec('UPDATE devices SET revoked = 1 WHERE user_id = ?', user.id);
       this.addDevice(user.id, body.device, 'manager');

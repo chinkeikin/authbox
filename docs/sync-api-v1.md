@@ -77,7 +77,15 @@ subject 为用户 UUID；注册、device-login、恢复等未登录流程使用�
 | manager | reader 能力；查看本账号设备；带私钥证明提交快照、轮换主密钥、审批/撤销设备、改平台密码、轮换账号恢复码 |
 | backup_reader | 仅备份接口读取清单及完整密文快照，不能用作用户会话；专用凭据 API 留到 NAS 步骤实现 |
 
-管理员身份只限所属账号，没有全站管理或跨用户读写能力。读权限不能生成管理挑战；修改前后均检查当前授权。Google 的后续绑定仅替代密码输入，不跳过设备证明或改变角色。
+管理员身份只限所属账号，没有全站管理或跨用户读写能力。读权限不能生成管理挑战。修改前后均检查当前授权。Google 快捷登录为新设备签发 reader 会话，设备管理继续要求管理设备证明。
+
+### 可选 Google 登录
+
+`GET /v1/auth/google/status` 返回 `enabled`。`POST /v1/auth/google/start` 接受 `deviceName` 和 `publicKey`，Chrome 传 `null`。返回 `flowId`、`clientProof`、`expiresAt` 和本服务的 `launchUrl`。客户端在系统浏览器打开此 URL，并在用户返回后向 `/v1/auth/google/complete` 提交 `{flowId, clientProof}`。授权进行中返回 202，成功返回与平台密码登录相同的 reader 会话。服务端按 Google 的 issuer/sub 查找已显式绑定的账号。客户端通过保险库密码单独解密。
+
+Android 管理设备通过 `GET /v1/account/google/status` 读取绑定状态。向 `/v1/account/google/start` 提交当前平台 `password` 开始授权，向 `/v1/account/google/preview` 提交 `{flowId, clientProof}` 读取经过验证的展示邮箱。用户确认后向 `/v1/account/google/bind` 提交 `payload`（同一组 flowId/clientProof）及 `google.bind` 设备签名 `proof`。解绑时向 `/v1/account/google/unbind` 提交当前 `password`、空对象 `payload` 和 `google.unbind` 的设备签名。解绑撤销通过 Google 签发的会话及其刷新链。账号恢复同时删除绑定。
+
+授权事务有效期为 10 分钟。浏览器经同一 HTTPS 服务使用 Secure、HttpOnly、SameSite=Lax Cookie 验证回调，客户端凭独立随机证明读取及消费结果。授权码交换采用 S256 PKCE、nonce、Google RS256 公钥和固定 audience。持久存储使用已有 SQLite DO，管理绑定和签发会话以事务完成。配置项为 `GOOGLE_OAUTH_CLIENT_ID` 与 Worker secret `GOOGLE_OAUTH_CLIENT_SECRET`。
 
 ## HTTP 边界
 

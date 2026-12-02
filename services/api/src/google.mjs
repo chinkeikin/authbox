@@ -72,7 +72,7 @@ export function createGoogleOAuth({ clientId, clientSecret, apiOrigin, keySet, r
       const response = await request('https://oauth2.googleapis.com/token', {
         method: 'POST',
         body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: codeVerifier }),
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(10000),
         headers: { Accept: 'application/json' },
       });

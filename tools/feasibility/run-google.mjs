@@ -85,7 +85,7 @@ const code = 'synthetic/one-time-code';
 googleResponse = Response.json({ id_token: await sign({ nonce: flow.nonce }), access_token: 'unused' });
 assert.deepEqual(await oauth.exchange({ ...flow, code }), expected({}));
 assert.equal(exchangeCall.url, 'https://oauth2.googleapis.com/token');
-assert.equal(exchangeCall.options.redirect, 'error');
+assert.equal(exchangeCall.options.redirect, 'manual');
 assert.deepEqual(Object.fromEntries(exchangeCall.options.body), {
   code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri,
   grant_type: 'authorization_code', code_verifier: flow.codeVerifier,
@@ -93,6 +93,8 @@ assert.deepEqual(Object.fromEntries(exchangeCall.options.body), {
 googleResponse = Response.json({ id_token: await sign({ nonce: anotherFlow.nonce }) });
 await assert.rejects(oauth.exchange({ ...flow, code }), /Invalid nonce/);
 googleResponse = Response.json({ error: 'invalid_grant' }, { status: 400 });
+await assert.rejects(oauth.exchange({ ...flow, code }), /authorization exchange failed/);
+googleResponse = Response.redirect('https://other.example.invalid');
 await assert.rejects(oauth.exchange({ ...flow, code }), /authorization exchange failed/);
 
 const bundle = await build({ entryPoints: ['tools/feasibility/google-worker.mjs'], bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022' });

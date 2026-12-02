@@ -17,4 +17,19 @@ CREATE TABLE IF NOT EXISTS entity_ids (user_id TEXT NOT NULL, id TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS nonces (user_id TEXT NOT NULL, generation INTEGER NOT NULL, nonce TEXT NOT NULL, record_digest TEXT NOT NULL, PRIMARY KEY(user_id,generation,nonce));
 CREATE TABLE IF NOT EXISTS operations (user_id TEXT NOT NULL, device_id TEXT NOT NULL, operation_id TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id,device_id,operation_id));
 CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, window INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS google_flows (
+  id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('login','bind')),
+  owner_session TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, launch_hash TEXT UNIQUE, client_hash TEXT NOT NULL,
+  state TEXT UNIQUE, nonce TEXT, code_verifier TEXT, browser_hash TEXT,
+  status TEXT NOT NULL CHECK(status IN ('pending','exchanging','ready','failed')),
+  issuer TEXT, subject TEXT, email TEXT, device_name TEXT, public_key TEXT
+);
+CREATE INDEX IF NOT EXISTS google_flows_expiry ON google_flows(expires_at);
+CREATE TABLE IF NOT EXISTS google_identities (
+  user_id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL,
+  email TEXT, bound_at INTEGER NOT NULL, UNIQUE(issuer, subject)
+);
+CREATE TABLE IF NOT EXISTS google_sessions (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+);
 `;
