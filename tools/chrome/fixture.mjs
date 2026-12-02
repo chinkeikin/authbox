@@ -41,7 +41,7 @@ export async function seedReaderAccount(call, invite, fixture, user = 'chrome_br
   return { ...registered, manager, username: user, password: 'Synthetic Chrome platform password 🔐', vaultPassword: fixturePassword };
 }
 
-export async function startLocalFixture() {
+export async function startLocalFixture({ google, googleSubject } = {}) {
   const directory = resolve('.cache/chrome/local-' + randomUUID()); await mkdir(directory, { recursive: true });
   await writeFile(resolve(directory, 'openssl.cnf'), '[req]\ndistinguished_name=dn\n[dn]\n');
   await promisify(execFile)(process.env.AUTHBOX_OPENSSL ?? 'openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -51,12 +51,27 @@ export async function startLocalFixture() {
   let mf; const calls = []; let snapshotGate;
   const server = createServer({ key: await readFile(resolve(directory, 'fixture.key')), cert: await readFile(resolve(directory, 'fixture.crt')) }, async (req, res) => {
     try {
+      const url = new URL(req.url, origin);
+      if (google && req.headers.host === `localhost:${port}` && url.pathname === '/synthetic-google-consent') {
+        const consent = new URL(url.searchParams.get('authorization'));
+        const callback = new URL(consent.searchParams.get('redirect_uri'));
+        assert.equal(callback.href, `${origin}/v1/auth/google/callback`);
+        callback.search = new URLSearchParams({ code: google.grant(consent, googleSubject), state: consent.searchParams.get('state'), iss: google.issuer });
+        res.writeHead(303, { Location: callback.href, 'Cache-Control': 'no-store' }).end();
+        return;
+      }
       if (req.url === '/probe') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>AuthBox synthetic untrusted context</title>'); return; }
       const body = []; for await (const chunk of req) body.push(chunk);
       calls.push({ path: req.url.split('?')[0], method: req.method });
       if (req.url.startsWith('/v1/vault/snapshot') && snapshotGate) await snapshotGate();
-      const response = await mf.dispatchFetch(origin + req.url, { method: req.method,
+      const response = await mf.dispatchFetch(origin + req.url, { method: req.method, redirect: 'manual',
         headers: { ...req.headers, 'X-AuthBox-Fixture': token }, body: body.length ? Buffer.concat(body) : undefined });
+      if (google && url.pathname === '/v1/auth/google/authorize' && response.status === 303) {
+        const consent = new URL(`https://localhost:${port}/synthetic-google-consent`);
+        consent.searchParams.set('authorization', response.headers.get('Location'));
+        res.writeHead(303, { ...Object.fromEntries(response.headers), location: consent.href }).end();
+        return;
+      }
       res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer()));
     } catch { res.writeHead(503).end(); }
   });
@@ -67,8 +82,9 @@ export async function startLocalFixture() {
   const bundle = await buildApi({ fixture: true });
   mf = new Miniflare(convertV4MiniflareOptions({ name: 'authbox-chrome-local', ...bundle.localOptions, compatibilityDate: '2026-10-16',
     durableObjects: { INSTALLATION: { className: 'FixtureStore', useSQLite: true } }, durableObjectsPersist: directory,
+    ...(google ? { outboundService: google.fetch } : {}),
     bindings: { API_ORIGIN: origin, FIXTURE_TOKEN: token, FIXTURE_EXPIRES_AT: String(Date.now() + 1800000),
-      REGISTRATION_INVITE_HASHES: JSON.stringify([await sha256(utf8(invite))]), CLIENT_ORIGINS: JSON.stringify([`chrome-extension://${id}`]) } }));
+      ...google?.bindings, REGISTRATION_INVITE_HASHES: JSON.stringify([await sha256(utf8(invite))]), CLIENT_ORIGINS: JSON.stringify([`chrome-extension://${id}`]) } }));
   async function call(path, body, access) {
     const response = await mf.dispatchFetch(origin + path, { method: body ? 'POST' : 'GET', headers: { 'X-AuthBox-Fixture': token,
       ...(body ? { 'Content-Type': 'application/json' } : {}), ...(access ? { Authorization: `Bearer ${access}` } : {}) }, body: body ? canonical(body) : undefined });

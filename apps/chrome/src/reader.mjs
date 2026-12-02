@@ -71,6 +71,10 @@ export class ReaderController {
       switch (type) {
         case 'status': return this.status();
         case 'login': return this.login(value);
+        case 'google-capability': return this.googleCapability(value.origin);
+        case 'google-start': return this.googleStart(value.origin);
+        case 'google-complete': return this.googleComplete(value.origin);
+        case 'google-cancel': await this.storage.session.remove('googleLogin'); return this.status();
         case 'unlock': return this.unlock(value);
         case 'list': return this.list(value);
         case 'copy': return this.copy(value);
@@ -109,18 +113,19 @@ export class ReaderController {
   }
   async status() {
     const unlock = await this.unlockState();
+    const google = await this.pendingGoogle();
     const backup = this.state.backup ? await inspectBackup(this.state.backup) : null;
     const candidate = this.state.candidate ? await inspectBackup(this.state.candidate) : null;
     return { account: this.state.account, deviceId: this.state.auth?.device.id ?? null,
-      needsLogin: !this.state.auth || this.state.refreshUncertain, unlocked: Boolean(unlock), unlockId: unlock?.id ?? null,
+      needsLogin: !this.state.auth || this.state.refreshUncertain, googlePending: Boolean(google), unlocked: Boolean(unlock), unlockId: unlock?.id ?? null,
       expiresAt: unlock?.expiresAt ?? null, revision: backup?.revision ?? null, keyGeneration: backup?.keyGeneration ?? null,
       candidateRevision: candidate?.revision ?? null, hasCache: Boolean(backup), hasCandidate: Boolean(candidate),
       preferences: this.state.preferences, sync: this.state.sync };
   }
-  async network(path, body = null, token = null) {
-    fail(['/v1/auth/login', '/v1/auth/refresh', '/v1/auth/logout', '/v1/vault/head', '/v1/vault/snapshot'].includes(path.split('?')[0]),
+  async network(path, body = null, token = null, origin = this.state.account?.origin) {
+    fail(['/v1/auth/login', '/v1/auth/refresh', '/v1/auth/logout', '/v1/vault/head', '/v1/vault/snapshot',
+      '/v1/auth/google/status', '/v1/auth/google/start', '/v1/auth/google/complete'].includes(path.split('?')[0]),
       'forbidden_route', '扩展不允许调用管理接口');
-    const origin = this.state.account?.origin;
     fail(origin, 'login_required', '请先登录'); apiOrigin(origin);
     let response;
     try {
@@ -150,6 +155,77 @@ export class ReaderController {
     }
     return text;
   }
+
+  async pendingGoogle() {
+    const flow = (await this.storage.session.get('googleLogin')).googleLogin;
+    if (!flow) return null;
+    if (flow.expiresAt > this.now() && flow.createdAt <= this.now()) return flow;
+    await this.storage.session.remove('googleLogin');
+    return null;
+  }
+
+  async googleCapability(origin) {
+    try {
+      const result = JSON.parse(await this.network('/v1/auth/google/status', null, null, origin));
+      return result.enabled === true;
+    } catch { return false; }
+  }
+
+  async googleStart(origin) {
+    fail(!this.state.auth || this.state.refreshUncertain, 'already_logged_in', '已登录，请先退出当前会话');
+    fail(!this.state.account || this.state.account.origin === origin, 'account_switch', '更换服务前，请先清除本机数据');
+    const result = JSON.parse(await this.network('/v1/auth/google/start', { deviceName: 'AuthBox Chrome', publicKey: null }, null, origin));
+    fields(result, ['flowId', 'clientProof', 'expiresAt', 'launchUrl']);
+    uuid(result.flowId);
+    unbase64url(result.clientProof, 32);
+    const launch = new URL(result.launchUrl);
+    fail(launch.origin === origin && !launch.username && !launch.password && !launch.hash
+      && launch.pathname === '/v1/auth/google/authorize' && launch.searchParams.size === 1,
+    'invalid_google_flow', 'Google 授权地址不正确');
+    unbase64url(launch.searchParams.get('launch'), 32);
+    const createdAt = this.now();
+    fail(Number.isSafeInteger(result.expiresAt) && result.expiresAt > createdAt && result.expiresAt <= createdAt + 660000,
+      'invalid_google_flow', 'Google 授权有效期不正确');
+    await this.storage.session.set({ googleLogin: { origin, flowId: result.flowId, clientProof: result.clientProof, createdAt, expiresAt: result.expiresAt } });
+    return { launchUrl: launch.href };
+  }
+
+  async googleComplete(origin) {
+    const flow = await this.pendingGoogle();
+    fail(flow && flow.origin === origin, 'invalid_google_flow', '请重新发起 Google 登录');
+    fail(!this.state.auth || this.state.refreshUncertain, 'already_logged_in', '已登录，请先退出当前会话');
+    let result;
+    try {
+      result = JSON.parse(await this.network('/v1/auth/google/complete', { flowId: flow.flowId, clientProof: flow.clientProof }, null, origin));
+    } catch (error) {
+      if (error.status === 401) {
+        await this.storage.session.remove('googleLogin');
+        const messages = { google_not_linked: '该 Google 账号尚未绑定，请先在 Android 端绑定', google_authorization_failed: 'Google 授权未完成，请重试' };
+        throw new ReaderError(error.code, messages[error.code] ?? 'Google 授权已失效，请重试', 401);
+      }
+      throw error;
+    }
+    if (result.status === 'pending') return { pending: true };
+    await this.storage.session.remove('googleLogin');
+    const user = result.user?.username;
+    username(user);
+    const auth = readerAuth(result, user, this.now());
+    const owner = this.state.account;
+    if (owner && (owner.origin !== origin || owner.username !== user || owner.userId !== auth.user.id)) {
+      await this.network('/v1/auth/logout', {}, auth.session.accessToken, origin).catch(() => {});
+      throw new ReaderError('account_switch', '所选 Google 账号与本机缓存不匹配，请使用原账号');
+    }
+    await this.acceptLogin(origin, auth);
+    return { pending: false };
+  }
+
+  async acceptLogin(origin, auth) {
+    await this.clearUnlock();
+    await this.storage.session.remove('googleLogin');
+    await this.save({ ...this.state, account: { origin, username: auth.user.username, userId: auth.user.id }, auth, refreshUncertain: false,
+      sync: { ...this.state.sync, status: 'ready', failures: 0, nextAttempt: 0 } });
+    return this.status();
+  }
   async login({ origin, user, password }) {
     apiOrigin(origin); username(user); loginPassword(password);
     const owner = this.state.account;
@@ -161,10 +237,7 @@ export class ReaderController {
       const auth = readerAuth(JSON.parse(await this.network('/v1/auth/login', { username: user, password, deviceName: 'AuthBox Chrome', publicKey: null })), user, this.now());
       fail(epoch === this.epoch, 'cancelled', '界面已锁定，请重新登录');
       fail(!owner?.userId || owner.userId === auth.user.id, 'account_identity', '账号身份已变化，请先清除旧的本机数据');
-      await this.clearUnlock();
-      await this.save({ ...this.state, account: { origin, username: user, userId: auth.user.id }, auth, refreshUncertain: false,
-        sync: { ...this.state.sync, status: 'ready', failures: 0, nextAttempt: 0 } });
-      return this.status();
+      return await this.acceptLogin(origin, auth);
     } catch (error) { this.state = prior; throw error; }
   }
   async access() {
@@ -344,6 +417,7 @@ export class ReaderController {
   }
   async logout() {
     await this.clearUnlock(); let confirmed = false;
+    await this.storage.session.remove('googleLogin');
     try { if (this.state.auth && !this.state.refreshUncertain) { await this.network('/v1/auth/logout', {}, await this.access()); confirmed = true; } } catch {}
     await this.save({ ...this.state, auth: null, refreshUncertain: false, sync: { ...this.state.sync, status: 'signed_out' } });
     return { ...await this.status(), logoutConfirmed: confirmed };

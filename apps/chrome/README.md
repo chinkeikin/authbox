@@ -1,6 +1,6 @@
 # AuthBox Chrome 扩展
 
-独立平台账号的 MV3 只读客户端，Google 快捷登录按用户安排留到 Google 绑定阶段。采用现有 ESM、esbuild 和跨端密码学模块，不增加运行时依赖；密码哈希参数不变。
+AuthBox 的 MV3 只读客户端支持独立账号和已绑定 Google 身份快捷登录。采用现有 ESM、esbuild 和跨端密码学模块。
 
 在仓库根目录执行 `npm run build:chrome -- --api-origin=https://你的服务域名`，将 `dist/chrome` 作为解压后的扩展加载。未传入时使用不可用的 `https://api.example.invalid` 占位地址。安装包仅申请所配置 API 的主机访问权限，不包含内容脚本、自动填码或所有网站访问权限。服务端 `CLIENT_ORIGINS` 需加入构建输出的 `chrome-extension://扩展ID`。
 
@@ -11,6 +11,8 @@ manifest 的 key 是公开的开发扩展标识，不是签名私钥，也不提
 ## 使用
 
 在 Chrome 的扩展管理页打开开发者模式，选择“加载已解压的扩展程序”并选中 `dist/chrome`。固定到工具栏后可打开弹窗，也可从“完整窗口”进入标签页。用 Android 已注册的平台账号登录，再用保险库密码解锁；登录不会取得管理权限。账号、分组、标签、收藏和回收站由手机管理。
+
+服务启用 Google 登录时，可在扩展登录页打开 Google 授权标签页。完成授权后重新打开扩展，点击“检查 Google 授权结果”，再输入保险库密码。快捷登录只用于已经绑定的平台账号，并签发 Chrome 只读会话。授权事务的临时凭据保留在受信任的会话存储中，最长 10 分钟。
 
 默认展示保险库配置的收藏或全部视图，可按分组、标签和本地文本搜索，点击验证码复制，倒计时与复制不发起云端请求。打开窗口会检查版本，使用期间按 60 秒间隔检查，网络失败指数退避；关闭后不持续轮询。已验证加密缓存可在断网、手机离线及重新启动浏览器后用密码解锁；重新启动后仍须重新解锁。
 
@@ -24,4 +26,4 @@ manifest 的 key 是公开的开发扩展标识，不是签名私钥，也不提
 
 `npm run verify:chrome:cloud` 需要忽略的 `.env.cloudflare`、已授权的 `AUTHBOX_CF_TEST_ZONE` 和空闲的 `AUTHBOX_CF_TEST_HOST`。探针先确认无 Workers Paid 订阅，再创建临时受随机凭据保护的 Worker/SQLite DO/域名绑定，验证后删除。测试专用 header 只注入 `.cache` 下的临时扩展，正常构建不含它；失败可用同一环境执行 `node --use-env-proxy --env-file=.env.cloudflare tools/api/run-cloud.mjs --chrome --cleanup` 重试云端清理。正式安装包不会忽略 HTTPS 证书错误。
 
-Google 快捷登录、Chrome 商店发布、正式服务域名及生产 origin 配置按后续阶段安排。开发包默认使用占位 API 地址，配置实际服务后才能日常登录使用。若其他浏览器配置受策略限制，需按其管理要求安装。
+`npm run verify:chrome:google` 使用实际 Chrome、回环 HTTPS、合成 Google 授权和真实本地 SQLite DO 验证快捷登录。真实 Google 联调需要测试 OAuth 客户端。Chrome 商店发布、正式服务域名及生产 origin 配置按发布阶段安排。开发包默认使用占位 API 地址，配置实际服务后才能日常登录使用。若其他浏览器配置受策略限制，需按其管理要求安装。

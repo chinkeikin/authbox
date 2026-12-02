@@ -28,12 +28,12 @@
 
 独立账号的 MV3 工程、登录解锁、只读查询与分组标签筛选、复制、离线缓存、拉取同步和本机保护均已实现；实际 Chrome 安装、后台重建、浏览器重启、扩展重载、真实锁定期限、管理接口拒绝及免费云端轮换/撤销检查通过，见[Chrome 验证记录](chrome-results.md)。用户确认测试机就是工作电脑；安装验证范围为本机隔离资料目录，未改动日常资料或企业策略。取码不依赖手机在线。
 
-- Chrome 的 Google 快捷登录与 Google 绑定服务一起接入。
+- Chrome 的 Google 快捷登录已通过 Chrome 和本地 SQLite DO 的合成授权验证，待真实 Google 账号联调。
 - 正式 API 地址、生产 origin、商店安装包和发布验收留到发布阶段；默认开发包仍为占位 API 地址。
 
 ## Google 和 NAS
 
-- Google 服务端已在本地 SQLite DO 验证一次性回调、绑定/解绑和会话撤销。继续接入 Android 与 Chrome，然后用 Google 测试项目做真实授权联调。配置和验证范围见 [Google 验证记录](feasibility/google.md)。
+- Google 服务端已在本地 SQLite DO 验证一次性回调、绑定/解绑和会话撤销。继续接入 Android，然后用 Google 测试项目做双端真实授权联调。配置和验证范围见 [Google 验证记录](feasibility/google.md)。
 - NAS 专用 backup_reader 凭据的签发、撤销、轮换及只读接口；账号恢复时同步撤销旧备份凭据。
 - NAS 定时主动 HTTPS 拉取、固定版本下载、校验、原子落盘、互斥和保留策略、失败状态。此前只验证网络与样本拉取。
 

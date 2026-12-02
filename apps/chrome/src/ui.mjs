@@ -11,6 +11,7 @@ const field = (label, type, name) => {
   input.autocomplete = type === 'password' ? 'off' : 'username'; wrapper.append(input); return { wrapper, input };
 };
 let status = null; let busy = false; let epoch = 0; let active = false; let port; let rendering = false; let nextSync = 0; let lastTouch = 0;
+let googleEnabled = false;
 let filters = { query: '', group: 'all', tag: 'all', favorites: null, limit: 50 }; let listingId = null; let selectionKey = '';
 const call = async (type, value) => {
   const response = await chrome.runtime.sendMessage({ type, value });
@@ -33,7 +34,22 @@ const loginForm = element('form', undefined, 'panel'); loginForm.id = 'login-for
 const accountField = field('平台账号', 'text', 'username'); accountField.input.pattern = '[a-z][a-z0-9_]{2,31}'; accountField.input.maxLength = 32;
 const loginField = field('平台登录密码', 'password', 'login-password'); loginField.input.maxLength = 256;
 const loginButton = element('button', '登录只读设备', 'primary'); loginButton.type = 'submit';
-loginForm.append(element('h2', '连接你的保险库'), element('p', '使用自己的平台账号登录，保险库密码在下一步输入。', 'muted'), accountField.wrapper, loginField.wrapper, loginButton);
+const googleStart = button('使用 Google 登录', () => run(async () => {
+  const { launchUrl } = await call('google-start');
+  await chrome.tabs.create({ url: launchUrl });
+}, '请在浏览器标签页完成授权，再回到 AuthBox。'));
+googleStart.id = 'google-start'; googleStart.hidden = true;
+const googleComplete = button('检查 Google 授权结果', () => run(async () => {
+  const { pending } = await call('google-complete');
+  if (pending) { announce('Google 授权仍在等待，请在浏览器标签页完成授权。'); return; }
+  await synchronize(true, true);
+  announce('Google 登录成功，请解锁保险库。');
+}));
+googleComplete.id = 'google-complete'; googleComplete.hidden = true;
+const googleCancel = button('取消 Google 登录', () => run(() => call('google-cancel')), 'quiet');
+googleCancel.id = 'google-cancel'; googleCancel.hidden = true;
+loginForm.append(element('h2', '连接你的保险库'), element('p', '使用自己的平台账号登录，保险库密码在下一步输入。', 'muted'),
+  accountField.wrapper, loginField.wrapper, loginButton, googleStart, googleComplete, googleCancel);
 loginForm.addEventListener('submit', (event) => {
   event.preventDefault(); const user = accountField.input.value; let password = loginField.input.value; loginField.input.value = '';
   run(async () => { await call('login', { origin: AUTHBOX_API_ORIGIN, user, password }); password = ''; await synchronize(true, true); }, '登录成功，请解锁保险库');
@@ -98,7 +114,7 @@ function hide() {
 }
 function setBusy(value) {
   busy = value; root.setAttribute('aria-busy', String(value));
-  for (const node of [loginButton, unlockButton, syncButton, apply, logout, forget]) node.disabled = value;
+  for (const node of [loginButton, googleStart, googleComplete, googleCancel, unlockButton, syncButton, apply, logout, forget]) node.disabled = value;
 }
 async function run(operation, success = '') {
   if (busy) return; setBusy(true); announce();
@@ -116,6 +132,8 @@ function renderStatus(value) {
   identity.textContent = `${value.account?.username ?? '未登录'} · ${AUTHBOX_API_ORIGIN}`;
   accountField.input.readOnly = Boolean(value.account); if (value.account) accountField.input.value = value.account.username;
   loginForm.hidden = !value.needsLogin; unlockForm.hidden = value.unlocked || (!value.hasCache && !value.hasCandidate);
+  googleStart.hidden = !googleEnabled || value.googlePending;
+  googleComplete.hidden = googleCancel.hidden = !value.googlePending;
   cachedLabel.hidden = !(value.hasCache && value.hasCandidate);
   candidateText.textContent = value.hasCandidate ? `云端版本 ${value.candidateRevision} 待解锁验证；原离线缓存已保留。` : `已验证的离线版本 ${value.revision}，无需手机在线。`;
   syncButton.hidden = !value.account || value.needsLogin;
@@ -184,7 +202,8 @@ window.addEventListener('pagehide', () => { hide(); try { port?.postMessage({ ac
 for (const name of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(name, (event) => {
   if (event.isTrusted && active && Date.now() - lastTouch >= 1000) { lastTouch = Date.now(); call('touch').catch(() => {}); }
 }, { passive: true });
-chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session' && changes.unlock) || (area === 'local' && changes.reader)) refresh(); });
+chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session' && (changes.unlock || changes.googleLogin)) || (area === 'local' && changes.reader)) refresh(); });
 connect();
 setInterval(async () => { if (!active || busy) return; await refresh(); if (status && !status.needsLogin && Date.now() >= nextSync) await synchronize(false); }, 1000);
 refresh().then(() => { if (status && !status.needsLogin) synchronize(false); });
+call('google-capability').then((enabled) => { googleEnabled = enabled; return refresh(); }, () => {});

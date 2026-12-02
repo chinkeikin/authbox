@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { buildApi } from '../bundling/api.mjs';
+import { googleFixture } from './google-fixture.mjs';
 import { makeBackupFixture } from '../protocol/fixtures.mjs';
 import { canonical, sha256, utf8 } from '../../packages/protocol/src/encoding.mjs';
 import { createAccountRecoveryCodes } from '../../packages/protocol/src/account-recovery.mjs';
@@ -10,40 +10,16 @@ import { signChallenge } from '../../packages/protocol/src/permissions.mjs';
 import { apiFixturePassword, device } from '../../services/api/test/suite.mjs';
 
 const origin = 'https://authbox.example.invalid';
-const clientId = 'authbox-local.apps.googleusercontent.com';
-const clientSecret = 'synthetic-local-client-secret';
 const callback = '/v1/auth/google/callback';
-const issuer = 'https://accounts.google.com';
 const sharedEmail = 'same@example.invalid';
-const keys = await generateKeyPair('RS256');
-const jwk = { ...await exportJWK(keys.publicKey), kid: 'authbox-synthetic', alg: 'RS256', use: 'sig' };
-const authorizations = new Map();
+const google = await googleFixture();
 const invites = Array.from({ length: 2 }, () => randomBytes(32).toString('base64url'));
 const bundle = await buildApi({ directory: `.cache/api/google-${randomUUID()}` });
 const hash = (value) => sha256(utf8(canonical(value)));
 
-async function google(request) {
-  if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
-  assert.equal(request.url, 'https://oauth2.googleapis.com/token');
-  assert.equal(request.method, 'POST');
-  const body = new URLSearchParams(await request.text());
-  assert.equal(body.get('client_id'), clientId);
-  assert.equal(body.get('client_secret'), clientSecret);
-  assert.equal(body.get('redirect_uri'), origin + callback);
-  assert.equal(body.get('grant_type'), 'authorization_code');
-  const code = body.get('code');
-  const item = authorizations.get(code);
-  if (!item || await sha256(utf8(body.get('code_verifier'))) !== item.challenge) return Response.json({ error: 'invalid_grant' }, { status: 400 });
-  authorizations.delete(code);
-  const idToken = await new SignJWT({ nonce: item.nonce, email: sharedEmail, email_verified: true })
-    .setIssuer(issuer).setAudience(clientId).setSubject(item.subject).setIssuedAt().setExpirationTime('5m')
-    .setProtectedHeader({ alg: 'RS256', kid: jwk.kid }).sign(keys.privateKey);
-  return Response.json({ id_token: idToken });
-}
-
 const mf = new Miniflare(convertV4MiniflareOptions({ name: 'authbox-google-local', ...bundle.localOptions, compatibilityDate: '2026-10-16',
-  durableObjects: { INSTALLATION: { className: 'InstallationStore', useSQLite: true } }, outboundService: google,
-  bindings: { API_ORIGIN: origin, GOOGLE_OAUTH_CLIENT_ID: clientId, GOOGLE_OAUTH_CLIENT_SECRET: clientSecret,
+  durableObjects: { INSTALLATION: { className: 'InstallationStore', useSQLite: true } }, outboundService: google.fetch,
+  bindings: { API_ORIGIN: origin, ...google.bindings,
     REGISTRATION_INVITE_HASHES: JSON.stringify(await Promise.all(invites.map((invite) => sha256(utf8(invite))))) } }));
 
 let count = 0;
@@ -83,14 +59,12 @@ async function authorize(flow, subject, { cancel = false } = {}) {
   assert.equal(launch.origin, origin);
   const { headers } = await call(launch.pathname + launch.search, undefined, { status: 303 });
   const consent = new URL(headers.get('Location'));
-  assert.equal(consent.origin, issuer);
+  assert.equal(consent.origin, google.issuer);
   const cookie = headers.get('Set-Cookie');
   assert.match(cookie, /; Path=\/; Secure; HttpOnly; SameSite=Lax;/);
   const cookieHeader = cookie.split(';')[0];
   const state = consent.searchParams.get('state');
-  const code = randomUUID();
-  if (!cancel) authorizations.set(code, { challenge: consent.searchParams.get('code_challenge'), nonce: consent.searchParams.get('nonce'), subject });
-  const query = new URLSearchParams(cancel ? { state, error: 'access_denied' } : { state, code, iss: issuer });
+  const query = new URLSearchParams(cancel ? { state, error: 'access_denied' } : { state, code: google.grant(consent, subject), iss: google.issuer });
   await call(`${callback}?${query}`, undefined, { status: 401 });
   const result = await call(`${callback}?${query}`, undefined, { status: 303, cookie: cookieHeader });
   assert.equal(result.headers.get('Location'), '/v1/auth/google/return');

@@ -29,6 +29,7 @@ function setup() {
     const path = new URL(url).pathname; api.calls.push({ path, body: options.body ? JSON.parse(options.body) : null });
     if (api.offline) throw new TypeError('Synthetic network failure');
     if (api.status !== 200) return new Response('{"error":"unauthorized"}', { status: api.status });
+    if (path.startsWith('/v1/auth/google/') && api.google) return api.google(path);
     if (path === '/v1/auth/login') return Response.json(auth());
     if (path === '/v1/auth/refresh') { if (api.refreshLost) throw new TypeError('Lost response'); return Response.json(auth()); }
     if (path === '/v1/auth/logout') return Response.json({ loggedOut: true });
@@ -43,6 +44,35 @@ function setup() {
     async login() { await reader.dispatch('login', { origin: 'https://api.example.invalid', user: 'chrome_reader', password: 'Synthetic platform password' }); },
     async ready() { await this.login(); await reader.dispatch('sync', { manual: true }); await reader.dispatch('unlock', { password: fixturePassword }); } };
 }
+
+test('Google sign-in survives a closed popup, establishes only reader access and keeps the vault locked', async () => {
+  const t = setup();
+  const origin = 'https://api.example.invalid';
+  const flowId = crypto.randomUUID();
+  const clientProof = base64url(randomBytes(32));
+  const launchUrl = origin + '/v1/auth/google/authorize?launch=' + base64url(randomBytes(32));
+  let ready = false;
+  t.api.google = (path) => {
+    if (path.endsWith('/status')) return Response.json({ enabled: true });
+    if (path.endsWith('/start')) return Response.json({ flowId, clientProof, expiresAt: t.now() + 600000, launchUrl });
+    return ready ? Response.json(t.auth()) : Response.json({ status: 'pending' }, { status: 202 });
+  };
+  assert.equal(await t.reader.dispatch('google-capability', { origin }), true);
+  assert.deepEqual(await t.reader.dispatch('google-start', { origin }), { launchUrl });
+  assert.equal(t.storage.local.values.reader, undefined);
+  const reopened = t.controller();
+  assert.equal((await reopened.dispatch('status')).googlePending, true);
+  assert.deepEqual(await reopened.dispatch('google-complete', { origin }), { pending: true });
+  ready = true;
+  assert.deepEqual(await reopened.dispatch('google-complete', { origin }), { pending: false });
+  const status = await reopened.dispatch('status');
+  assert.equal(status.unlocked, false);
+  assert.equal(status.needsLogin, false);
+  assert.equal(status.googlePending, false);
+  assert.equal(t.storage.local.values.reader.auth.device.role, 'reader');
+  assert.equal(JSON.stringify(t.storage.local.values).includes(clientProof), false);
+  assert.deepEqual(t.api.calls.find(({ path }) => path.endsWith('/start')).body, { deviceName: 'AuthBox Chrome', publicKey: null });
+});
 async function newer(name = 'Latest group') {
   const previous = JSON.parse(fixture.backup); const entities = [];
   for (const record of previous.entities) entities.push(record.type === 'group' ? await sealRecord(fixture.vault.vmk,
