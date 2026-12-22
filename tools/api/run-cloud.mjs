@@ -12,7 +12,12 @@ const durableMarker = 'api-v1';
 const rotationMode = process.argv.includes('--android-rotation');
 const chromeMode = process.argv.includes('--chrome');
 const androidMode = process.argv.includes('--android') || rotationMode;
-assert.ok(!chromeMode || !androidMode, 'Select only one client probe');
+const googleMode = process.argv.includes('--google');
+assert.ok([chromeMode, androidMode, googleMode].filter(Boolean).length <= 1, 'Select only one client probe');
+const storeClass = googleMode ? 'InstallationStore' : 'FixtureStore';
+const googleClientId = googleMode ? process.env.GOOGLE_OAUTH_CLIENT_ID ?? '' : '';
+const googleClientSecret = googleMode ? process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? '' : '';
+assert.ok(!googleMode || (googleClientId.endsWith('.apps.googleusercontent.com') && googleClientSecret.length >= 12), 'Configure .env.google');
 const chromeKey = chromeMode ? JSON.parse(await readFile('apps/chrome/manifest.json', 'utf8')).key : null;
 const chromeOrigin = chromeKey ? 'chrome-extension://' + createHash('sha256').update(Buffer.from(chromeKey, 'base64')).digest('hex').slice(0, 32)
   .replace(/[0-9a-f]/g, (value) => String.fromCharCode(97 + parseInt(value, 16))) : null;
@@ -27,7 +32,7 @@ assert.match(account, /^[a-f0-9]{32}$/i);
 assert.ok(token.length > 20 && !token.includes('replace-with'));
 assert.ok(/^[a-z0-9.-]+$/.test(zoneName) && zoneName.includes('.'));
 assert.ok(/^[a-z0-9.-]+$/.test(hostname) && hostname.endsWith(`.${zoneName}`));
-const output = chromeMode ? '.cache/api/cloud/chrome-service-report.json' : rotationMode ? '.cache/api/cloud/android-rotation-report.json' : androidMode ? '.cache/api/cloud/android-service-report.json' : '.cache/api/cloud/service-report.json';
+const output = googleMode ? '.cache/api/cloud/google-service-report.json' : chromeMode ? '.cache/api/cloud/chrome-service-report.json' : rotationMode ? '.cache/api/cloud/android-rotation-report.json' : androidMode ? '.cache/api/cloud/android-service-report.json' : '.cache/api/cloud/service-report.json';
 const cleanupOnly = process.argv.includes('--cleanup');
 const previous = cleanupOnly ? JSON.parse(await readFile(output, 'utf8')) : undefined;
 const name = previous?.name ?? `authbox-api-check-${randomUUID().slice(0, 8)}`;
@@ -41,7 +46,7 @@ const domainPath = `/accounts/${account}/workers/domains`;
 await mkdir('.cache/api/cloud', { recursive: true });
 const report = previous ?? { generatedAt: new Date().toISOString(), environment: 'Cloudflare deployed Worker and SQLite Durable Object',
   name, ownershipTag, profile: serverProfile, results: [], tail: [], cleanupVerified: false, runtimeChecksPassed: false };
-const redact = (value) => [token, probeToken, account, hostname, apiFixturePassword, ...invites]
+const redact = (value) => [token, probeToken, account, hostname, apiFixturePassword, googleClientSecret, ...invites]
   .reduce((text, secret) => secret ? text.replaceAll(secret, '[redacted]') : text, String(value));
 const save = () => writeFile(output, `${JSON.stringify(report, null, 2)}\n`);
 let uploaded = cleanupOnly;
@@ -107,10 +112,12 @@ function uploadForm(bundle, { cleanup = false, migrate = false } = {}) {
       { name: 'REGISTRATION_INVITE_HASHES', type: 'secret_text', text: JSON.stringify(inviteHashes) },
       { name: 'CLIENT_ORIGINS', type: 'plain_text', text: JSON.stringify(['https://client.example.invalid', ...(chromeOrigin ? [chromeOrigin] : [])]) },
       { name: 'FIXTURE_EXPIRES_AT', type: 'plain_text', text: String(Date.now() + 1800000) },
-      { name: 'INSTALLATION', type: 'durable_object_namespace', class_name: 'FixtureStore' },
+      { name: 'INSTALLATION', type: 'durable_object_namespace', class_name: storeClass },
+      ...(googleMode ? [{ name: 'GOOGLE_OAUTH_CLIENT_ID', type: 'plain_text', text: googleClientId },
+        { name: 'GOOGLE_OAUTH_CLIENT_SECRET', type: 'secret_text', text: googleClientSecret }] : []),
     ],
-    ...(migrate ? { migrations: { new_tag: 'authbox-probe-v1', steps: [{ new_sqlite_classes: ['FixtureStore'] }] } } : {}),
-    ...(cleanup ? { migrations: { old_tag: 'authbox-probe-v1', new_tag: 'authbox-probe-removed', steps: [{ deleted_classes: ['FixtureStore'] }] } } : {}),
+    ...(migrate ? { migrations: { new_tag: 'authbox-probe-v1', steps: [{ new_sqlite_classes: [storeClass] }] } } : {}),
+    ...(cleanup ? { migrations: { old_tag: 'authbox-probe-v1', new_tag: 'authbox-probe-removed', steps: [{ deleted_classes: [storeClass] }] } } : {}),
   };
   const form = new FormData();
   form.set('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
@@ -182,7 +189,7 @@ async function verify() {
   zoneId = zone.id;
   assert.ok(!(await api(domainPath)).data.result.some((item) => item.hostname === hostname), 'Refusing to overwrite an existing domain binding');
   console.log('Free account and isolated namespace preflight passed; building the reviewed static WASM probe');
-  const bundle = await buildApi({ fixture: true });
+  const bundle = await buildApi(googleMode ? { directory: '.cache/api/google-cloud-bundle' } : { fixture: true });
   report.manifest = bundle.manifest;
   await save();
   uploaded = true;
@@ -209,7 +216,7 @@ async function verify() {
     try {
       const ready = await fetch(`https://${hostname}/health`, { headers: { 'X-AuthBox-Fixture': probeToken }, redirect: 'error', signal: AbortSignal.timeout(Math.min(10000, readinessDeadline - Date.now())) });
       status = ready.status;
-      reached = ready.status === 200 && ready.headers.get('X-AuthBox-Service-Fixture') === durableMarker;
+      reached = ready.status === 200 && (googleMode || ready.headers.get('X-AuthBox-Service-Fixture') === durableMarker);
       await ready.body?.cancel();
     } catch (error) { report.lastReadinessNetworkError = error.cause?.code ?? error.name; }
     consecutive = reached ? consecutive + 1 : 0;
@@ -217,6 +224,13 @@ async function verify() {
     console.log(JSON.stringify({ readinessAttempt: attempt + 1, status, reachedProbe: reached }));
     assert.ok(attempt < 60, 'Custom domain failed to become consistently ready');
     await delay(2000);
+  }
+  if (googleMode) {
+    const { runGoogleCloud } = await import('./run-google-cloud.mjs');
+    const result = await runGoogleCloud({ origin: `https://${hostname}`, invite: invites[0] });
+    report.google = result; report.checks = result.checks; report.runtimeChecksPassed = true;
+    report.accountAfter = await freeAccount(); report.freeTierRuntimeVerified = true;
+    return;
   }
   if (chromeMode) {
     const { runChromeCloud } = await import('../chrome/run-cloud.mjs');

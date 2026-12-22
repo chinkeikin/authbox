@@ -33,7 +33,7 @@ Android 已重整验证码首页、登录与解锁、导入、设置、备份和
 
 ## Google 和 NAS
 
-- Google 登录已接入服务端、Android 和 Chrome。真实联调已暂缓，恢复时使用指定 OnePlus、Google 测试项目和 Cloudflare 免费测试域名验证双端真实授权、解绑和回归。[Google 验证记录](feasibility/google.md)
+- Google 登录已接入服务端、Android 和 Chrome。服务端已用真实 Google 账号在免费测试域名通过绑定、只读登录和解绑撤销；Android 与 Chrome 界面的真实授权仍待使用指定 OnePlus 验证。[Google 验证记录](feasibility/google.md)
 - NAS 专用 backup_reader 凭据的签发、撤销、轮换及只读接口；账号恢复时同步撤销旧备份凭据。
 - NAS 定时主动 HTTPS 拉取、固定版本下载、校验、原子落盘、互斥和保留策略、失败状态。此前只验证网络与样本拉取。
 
