@@ -103,23 +103,26 @@ adb -s <PHB110序列号> shell am instrument -w -e class com.authbox.android.Key
 
 从系统文件选择器打开 AuthBox 完整加密备份（最多 16 MiB），用保险库密码或 ABR1 解密校验并查看数量，确认后保存到独立离线副本。它不要求平台登录或旧手机 Keystore，也不覆盖同步账号。当前本机保留一份离线副本，已有副本时必须明确确认替换，并应先导出保存旧副本。
 
-离线副本支持本地取码、账号和分组标签管理及重新导出，修改只写入本机，页面不提供同步写入按钮。通过“接入新账号同步”可在新平台账号下创建独立复制的保险库，不覆盖原账号或原离线副本；详细边界见下节。选文件和保存文件会按原规则触发后台锁定。导出前缓存的是密文，写入关闭后重新读取核对；取消、写入失败或进程重建丢失缓冲时不报告导出成功。
+离线副本支持本地取码、账号和分组标签管理及重新导出，修改只写入本机，页面不提供同步写入按钮。选文件和保存文件会按原规则触发后台锁定。导出前缓存的是密文，写入关闭后重新读取核对；取消、写入失败或进程重建丢失缓冲时不报告导出成功。
 
 `verify:android:app:fixtures` 同时生成测试备份文件。`npm run verify:android:app:backup` 运行 `BackupStoreTest` 并用 Node 独立验证封装与密文。`BackupFilesTest` 验证真实 ContentResolver，`BackupScreenTest` 用合成选择器结果验证界面，`CloudBackupTest` 验证封装更新后的同步与恢复密钥下载。测试 provider 只在测试 APK，不能作为日常文件接口；界面测试保留已有真实离线副本，有副本时跳过会替换它的测试。结果与边界见[备份记录](../../docs/android-backup-results.md)。
 
 测试安装前比对本机构建与手机 APK 的 SHA256，相同文件跳过重复安装；需要更新时仍走手机正常系统确认。摄像头实扫、真实迁移、故障恢复演练和发布验收按最新安排放在功能开发完成后。
 
-## 离线副本接入新账号与恢复材料包
+## 发布构建
 
-先导入并确认保存离线副本，再选择“接入新账号同步”。先选择恢复材料包保存位置，之后填写新的 HTTPS 服务地址和用户名，重新输入源副本密码或 ABR1，设置两次一致的新同步保险库密码，并明确确认创建独立副本。
+版本为 1.0.0。发布签名从被 Git 忽略的 `apps/android/local.properties` 读取，四项都填写后 `assembleRelease` 才会签名：
 
-新账号使用新的保险库 UUID、VMK、ABR1 和 8 个 ABAC1，从版本 1 开始，全量重新加密，保留业务内容、实体 UUID、排序及回收站状态；原账号历史不复制。新账号需要新的注册邀请码，不能覆盖本机已有账号；源文件过大而无法满足在线 1 MiB 限制时拒绝接入。未确认注册的候选数据保存在本机密文中，不能在结果不确定时重新生成材料，应先使用新密码和本机已有设备身份确认登录。
+```text
+authbox.releaseStoreFile=D:/AndroidSigning/jayden-release.jks
+authbox.releaseStorePassword=…
+authbox.releaseKeyAlias=…
+authbox.releaseKeyPassword=…
+```
 
-`.authbox-recovery` 文件为 `AUTHBOX-RECOVERY-KIT` v1 JSON，包含服务地址、用户名、保险库 UUID、日期、备份格式版本、两类恢复秘密及使用说明。它是明文高权限材料，必须另存在手机以外，不进入 NAS 自动备份或云端同步请求；本文件不含密码、VMK 或保险库备份，断云恢复仍需单独保存匹配的 `.authbox-backup`。注册成功前它只对应候选账号，重新生成或轮换后应更新并保留历史备份的对应材料。
+签名文件和口令不进入仓库。发布包与开发包签名不同，不能互相覆盖安装。
 
-生成恢复材料发生在系统选文件返回之后，不跨选择器保留明文；写入后重新读取核对，失败时禁止确认注册，生成后退后台或锁定会清除显示内容。先勾选保存完整材料，再输入两次一致的登录密码和邀请码注册；成功后返回账号，用新的保险库密码下载解锁，再导出新账号的加密备份。
-
-`npm run verify:android:app:registration` 验证存储及 Node 互通，`npm run verify:android:app:registration-ui` 验证真实界面、ContentResolver 与导出结果。选择器测试返回公开测试 URI，不能代替最终真实文件与设备丢失恢复演练。结果见[离线副本接入记录](../../docs/android-registration-results.md)。
+旧的“离线副本接入新账号”界面（邀请码注册和 `.authbox-recovery` 材料包）已移除；改用 Google 登录后，新设备直接登录或用备份文件恢复。仓库层的复制函数仅保留给存储与云端测试使用。
 
 ## 冲突与历史
 

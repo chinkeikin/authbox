@@ -125,11 +125,7 @@ class MainActivity : ComponentActivity() {
     var quickAfterUnlock by remember { mutableStateOf(false) }
     var files by remember { mutableStateOf(false) }
     var local by remember { mutableStateOf(false) }
-    var offlineRegistration by remember { mutableStateOf(false) }
     var syncReview by remember { mutableStateOf(false) }
-    var kitTarget by remember { mutableStateOf<Uri?>(null) }
-    val recoveryDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { kitTarget = it }
-    val chooseRecoveryTarget = { recoveryDocument.launch("authbox-${System.currentTimeMillis()}.authbox-recovery") }
     var exportPayload by remember { mutableStateOf<String?>(null) }
     val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) backups.selectFile(uri) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.authbox.backup+json")) { uri ->
@@ -192,18 +188,10 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (files) {
-        if (offlineRegistration && backupState.stored != null) {
-            OfflineRegistrationScreen(state, requireNotNull(backupState.stored), origin, username, kitTarget, chooseRecoveryTarget,
-                { model.lock(); offlineRegistration = false }, { model.lock(); files = false; offlineRegistration = false; local = false },
-                { nextOrigin, nextUser, secret, purpose, nextPassword, target ->
-                    origin = nextOrigin; username = nextUser
-                    model.prepareFromOffline(nextOrigin, nextUser, backups::registrationBackup, secret, purpose, nextPassword, target)
-                }, model::register)
-        } else if (local && backupState.local.unlocked) {
+        if (local && backupState.local.unlocked) {
             VaultManagementScreen(backupState.local, backups::lock, {}, backups::edit, { local = false }, "备份与保险库", onInteraction = backups::setInteraction)
         } else BackupScreen(state, backupState, model, backups, origin, username,
-            { backups.lock(); files = false; local = false }, { document.launch(arrayOf("*/*")) }, { model.lock(); local = true },
-            { kitTarget = null; offlineRegistration = true; model.lock() })
+            { backups.lock(); files = false; local = false }, { document.launch(arrayOf("*/*")) }, { model.lock(); local = true })
         return
     }
     if (settings) {

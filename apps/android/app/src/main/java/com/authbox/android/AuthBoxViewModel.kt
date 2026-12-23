@@ -45,7 +45,7 @@ data class ScreenState(val busy: Boolean = false, val message: String = "请配�
     val rows: List<AccountRow> = emptyList(), val recovery: List<String> = emptyList(),
     val entities: List<VaultEntity> = emptyList(), val canEdit: Boolean = false,
     val importPreview: ImportPreview = ImportPreview(), val deviceId: String? = null, val devices: List<DeviceInfo> = emptyList(), val preparedExport: String? = null,
-    val registration: RegistrationInfo? = null, val registrationMaterialId: String? = null,
+    val registration: RegistrationInfo? = null,
     val history: HistoryPage? = null, val review: ReviewView? = null, val savedVersions: List<SavedVersionInfo> = emptyList(),
     val hasReview: Boolean = false, val conflict: Boolean = false, val syncReady: Boolean = false,
     val autoSync: AutoSyncInfo = AutoSyncInfo(), val quickEnabled: Boolean = false, val rotation: RotationInfo? = null)
@@ -73,7 +73,6 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var repository: AccountRepository? = null
     @Volatile private var foreground = true
     @Volatile private var generation = 0
-    @Volatile private var registrationMaterialId: String? = null
     @Volatile private var history: HistoryPage? = null
     private var imports = ImportSession()
     @Volatile private var devices = emptyList<DeviceInfo>()
@@ -87,8 +86,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     private fun perform(origin: String, username: String, resumeSync: Boolean = false, completion: ((Boolean) -> Unit)? = null, operation: (AccountRepository) -> List<String>?) {
         if (mutable.value.busy) { completion?.invoke(false); return }
         val epoch = generation
-        registrationMaterialId = null
-        mutable.value = mutable.value.copy(busy = true, message = "正在处理…", recovery = emptyList(), registrationMaterialId = null)
+        mutable.value = mutable.value.copy(busy = true, message = "正在处理…", recovery = emptyList())
         val job = viewModelScope.launch {
             var message = "操作完成"
             var materials: List<String>? = null
@@ -114,13 +112,12 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
                 success = true
             } catch (error: Exception) { message = describe(error) }
             if (!foreground || epoch != generation) {
-                registrationMaterialId = null
                 withContext(Dispatchers.IO) { repository?.lock() }
             }
             if (repository?.role() != "manager") devices = emptyList()
             val snapshot = withContext(Dispatchers.IO) { readState() }
             mutable.value = if (foreground && epoch == generation) snapshot.copy(message = message, recovery = materials ?: emptyList())
-                else snapshot.copy(message = message, unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(), registrationMaterialId = null,
+                else snapshot.copy(message = message, unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(),
                     history = null, review = null, savedVersions = emptyList(), importPreview = ImportPreview())
             if (switched) {
                 mutable.value = mutable.value.copy(autoSync = AutoSyncInfo(enabled = syncEnabled))
@@ -169,7 +166,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
                 entities = entities, canEdit = active.role() == "manager" && !active.hasPending() && !active.hasReview() && !active.hasRotation(), deviceId = active.deviceId(),
                 devices = if (foreground && active.role() == "manager") devices else emptyList(),
                 preparedExport = preparedExport,
-                registration = active.registrationInfo(), registrationMaterialId = if (foreground) registrationMaterialId else null,
+                registration = active.registrationInfo(),
                 history = if (foreground && active.isUnlocked()) history else null, review = if (foreground) active.reviewView() else null,
                 savedVersions = if (foreground && active.role() == "manager" && active.isUnlocked()) active.savedVersions() else emptyList(),
                 hasReview = active.hasReview(), conflict = active.hasConflict(), syncReady = active.canSync(), autoSync = mutable.value.autoSync, quickEnabled = active.quickEnabled(), rotation = active.rotationInfo(),
@@ -411,40 +408,6 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     fun updateDevice(origin: String, user: String, id: String, approve: Boolean) = perform(origin, user) {
         it.updateDevice(id, approve); devices = if (it.role() == "manager") it.devices() else emptyList(); null
     }
-    fun recover(origin: String, user: String, code: String, password: String, confirmed: Boolean) {
-        cancelGoogle()
-        perform(origin, user, completion = { if (it) mutableGoogle.value = mutableGoogle.value.copy(binding = null) }) {
-            it.recover(code, password, confirmed)
-            devices = emptyList()
-            null
-        }
-    }
-    private fun registrationMaterials(active: AccountRepository, materials: Pair<String, List<String>>, target: Uri?, epoch: Int): List<String> {
-        val kit = active.registrationKit(materials)
-        require(foreground && epoch == generation) { "界面已锁定，请返回后重新生成恢复材料" }
-        if (target != null) try { RecoveryKit.write(getApplication(), target, kit) }
-        catch (error: Exception) { throw IllegalStateException("恢复材料保存未确认，文件可能不完整；请重新生成并保存后再注册，原离线副本已保留", error) }
-        require(foreground && epoch == generation) { "材料保存期间界面已锁定，请检查文件并重新生成后确认" }
-        val value = RecoveryKit.inspect(kit)
-        registrationMaterialId = value.getString("vaultId")
-        return listOf("服务地址：${active.api.origin}", "平台账号：${active.username}", "保险库 UUID：${registrationMaterialId}",
-            "保存日期：${value.getString("createdAt")}", "材料包格式：v1 · 备份格式：v1",
-            if (target == null) "请将当前全部材料抄写并保存到手机以外" else "恢复材料文件已写入并读回复核，请另存到手机以外",
-            "紧急恢复码（解密备份）：", materials.first, "账号恢复码（重设登录，每个只能用一次）：") + materials.second
-    }
-    fun prepare(origin: String, user: String, password: String, target: Uri? = null) {
-        val epoch = generation
-        perform(origin, user) { registrationMaterials(it, it.prepareRegistration(password), target, epoch) }
-    }
-    fun prepareFromOffline(origin: String, user: String, source: () -> String, secret: String, purpose: String, password: String, target: Uri) {
-        val epoch = generation
-        perform(origin, user) {
-            registrationMaterials(it, it.prepareRegistrationFromBackup(source(), secret, purpose, password), target, epoch)
-        }
-    }
-    fun register(origin: String, user: String, password: String, invite: String, saved: Boolean) = perform(origin, user) {
-        it.register(password, invite, saved); emptyList()
-    }
     fun favorite(origin: String, user: String, id: String) = perform(origin, user) {
         it.edit { entries ->
             val account = entries.first { entry -> entry.id == id }
@@ -481,10 +444,10 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     }
     private fun hidePlaintext() {
         importing = false
-        generation++; registrationMaterialId = null; history = null
+        generation++; history = null
         synchronized(this) { imports = ImportSession() }
         devices = emptyList()
-        mutable.value = mutable.value.copy(unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(), registrationMaterialId = null,
+        mutable.value = mutable.value.copy(unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(),
             history = null, review = null, savedVersions = emptyList(), devices = emptyList(), importPreview = ImportPreview())
         updateSyncStatus()
     }

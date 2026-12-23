@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val signing = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val releaseStore = signing.getProperty("authbox.releaseStoreFile")
 android {
     namespace = "com.authbox.android"
     compileSdk = 35
@@ -11,9 +17,18 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.0.0"
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SERVICE_ORIGIN", "\"${providers.gradleProperty("authbox.serviceOrigin").orElse("").get()}\"")
+    }
+    if (releaseStore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseStore)
+            storePassword = signing.getProperty("authbox.releaseStorePassword")
+            keyAlias = signing.getProperty("authbox.releaseKeyAlias")
+            keyPassword = signing.getProperty("authbox.releaseKeyPassword")
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

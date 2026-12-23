@@ -21,7 +21,6 @@
     "verify:android:app:protocol": "node tools/android/check-protocol.mjs",
     "verify:android:app:backup": "node tools/android/check-backup.mjs",
     "verify:android:app:registration": "node tools/android/check-registration.mjs",
-    "verify:android:app:registration-ui": "node tools/android/check-registration-ui.mjs",
     "verify:android:app:review": "node tools/android/check-review.mjs",
     "verify:android:app:review-ui": "node tools/android/check-review-ui.mjs",
     "verify:android:app:auto-sync": "node tools/android/check-auto-sync.mjs",

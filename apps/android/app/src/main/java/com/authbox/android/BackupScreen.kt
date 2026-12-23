@@ -22,7 +22,7 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BackupScreen(account: ScreenState, state: BackupState, model: AuthBoxViewModel, backups: BackupViewModel,
-    origin: String, username: String, back: () -> Unit, pick: () -> Unit, openLocal: () -> Unit, openRegistration: () -> Unit) {
+    origin: String, username: String, back: () -> Unit, pick: () -> Unit, openLocal: () -> Unit) {
     var chosen by remember { mutableStateOf<BackupArea?>(null) }
     val area = chosen ?: when {
         account.unlocked -> BackupArea.Account
@@ -127,8 +127,7 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
                                         AuthMenuRow("锁定离线副本", AppGlyph.Lock, backups::lock, enabled = !state.busy)
                                     }
                                 } }
-                                item { AuthSection("同步与导出") {
-                                    AuthMenuRow("接入新账号同步", AppGlyph.Cloud, openRegistration, enabled = idle)
+                                item { AuthSection("导出") {
                                     if (state.local.unlocked) AuthMenuRow("导出离线加密备份", AppGlyph.Upload, backups::prepareExport, enabled = !state.busy)
                                     BackupHint("离线修改保存在这台设备上。修改后可重新导出备份。")
                                 } }

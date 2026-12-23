@@ -85,10 +85,6 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     internal fun completeQuick(request: QuickUnlockRequest, cipher: javax.crypto.Cipher, done: () -> Unit) =
         perform("离线保险库已解锁", completion = { request.close(); done() }) { store.completeQuick(request, cipher) }
     fun disableQuick() = perform { store.disableQuick() }
-    internal fun registrationBackup(): String {
-        require(foreground) { "请返回前台后重试" }
-        return store.registrationBackup()
-    }
     fun edit(operation: (MutableList<VaultEntity>) -> Unit) = perform("修改已加密保存在离线副本，请及时再导出备份") { store.edit(operation) }
     fun rewrap(secret: String, purpose: String, saved: Boolean = true) = perform("离线封装已更新，请重新导出备份") { store.rewrap(secret, purpose, saved) }
     fun generateRecoveryKey() = perform("新密钥仅在本次界面显示，保存后再确认更新") {
