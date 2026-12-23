@@ -37,7 +37,7 @@ def https_fetch(origin, token):
     def fetch(path):
         request = urllib.request.Request(f'https://{parsed.netloc}{path}', headers={'Authorization': f'Bearer {token}', 'User-Agent': 'authbox-backup/1'})
         try:
-            with opener.open(request, timeout=30) as response:
+            with opener.open(request, timeout=60) as response:
                 body = response.read(LIMIT + 1)
                 return response.status, body, response.headers.get('X-AuthBox-SHA256')
         except urllib.error.HTTPError as error:
