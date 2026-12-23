@@ -213,6 +213,7 @@ export class InstallationStore {
       const body = await readJson(request);
       return this.publicRoute(request, path, body);
     }
+    if (path === '/v1/backup/manifest' || path === '/v1/backup/snapshot') return this.backupRoute(request, url);
     const principal = await this.authenticate(request);
     if (path.startsWith('/v1/account/google/')) return this.accountGoogle(request, url, principal);
     if (request.method === 'GET') return this.readRoute(url, principal);
@@ -223,7 +224,8 @@ export class InstallationStore {
       return json({ loggedOut: true });
     }
     const operation = { '/v1/vault/commit': 'sync.commit', '/v1/vault/rotate': 'vault.rotate', '/v1/devices/approve': 'device.approve', '/v1/devices/revoke': 'device.revoke',
-      '/v1/account/recovery/rotate': 'recovery.rotate', '/v1/account/password/prepare': 'password.change', '/v1/account/password/confirm': 'password.change' }[path];
+      '/v1/account/recovery/rotate': 'recovery.rotate', '/v1/account/password/prepare': 'password.change', '/v1/account/password/confirm': 'password.change',
+      '/v1/backup/readers/issue': 'backup.issue', '/v1/backup/readers/revoke': 'backup.revoke' }[path];
     if (path === '/v1/challenges') this.permit(principal, 'sync.commit');
     else { need(operation, 404, 'not_found'); this.permit(principal, operation); }
     this.rate([[`manage:${principal.user_id}`, 120]]);
@@ -240,6 +242,24 @@ export class InstallationStore {
     if (operation === 'recovery.rotate') {
       await input(() => { fields(body.payload, ['hashes']); validateRecoveryHashes(body.payload.hashes); });
       return json(await this.managed(principal, operation, body, () => { this.saveRecovery(principal.user_id, body.payload.hashes); return { rotated: true }; }));
+    }
+    if (operation === 'backup.issue') {
+      await input(() => { fields(body.payload, ['id', 'name', 'hash']); uuid(body.payload.id); deviceName(body.payload.name); unbase64url(body.payload.hash, 32); });
+      return json(await this.managed(principal, operation, body, () => {
+        need(!this.one('SELECT id FROM backup_readers WHERE id = ? OR token_hash = ?', body.payload.id, body.payload.hash), 409, 'backup_reader_exists');
+        need(this.count('SELECT COUNT(*) AS n FROM backup_readers WHERE user_id = ? AND revoked = 0', principal.user_id) < 4
+          && this.count('SELECT COUNT(*) AS n FROM backup_readers WHERE user_id = ?', principal.user_id) < 64, 409, 'backup_reader_limit');
+        this.sql.exec('INSERT INTO backup_readers VALUES (?,?,?,?,?,0)', body.payload.id, principal.user_id, body.payload.name, body.payload.hash, this.now());
+        return { issued: true };
+      }));
+    }
+    if (operation === 'backup.revoke') {
+      await input(() => { fields(body.payload, ['id']); uuid(body.payload.id); });
+      return json(await this.managed(principal, operation, body, () => {
+        const changed = this.sql.exec('UPDATE backup_readers SET revoked = 1 WHERE id = ? AND user_id = ? AND revoked = 0 RETURNING id', body.payload.id, principal.user_id).toArray();
+        need(changed.length === 1, 404, 'backup_reader_not_found');
+        return { revoked: true };
+      }));
     }
     await input(() => { fields(body.payload, ['deviceId']); uuid(body.payload.deviceId); });
     return json(await this.managed(principal, operation, body, () => {
@@ -513,6 +533,7 @@ export class InstallationStore {
       this.unlinkGoogle(user.id);
       this.sql.exec('UPDATE sessions SET revoked = 1 WHERE user_id = ?', user.id);
       this.sql.exec('UPDATE devices SET revoked = 1 WHERE user_id = ?', user.id);
+      this.sql.exec('UPDATE backup_readers SET revoked = 1 WHERE user_id = ?', user.id);
       this.addDevice(user.id, body.device, 'manager');
       this.saveSession(session);
       this.consume(proof);
@@ -573,11 +594,39 @@ export class InstallationStore {
     return json(result);
   }
 
+  async backupRoute(request, url) {
+    need(request.method === 'GET', 405, 'method_not_allowed');
+    const match = /^Bearer (ab1b\.([0-9a-f-]{36})\.[A-Za-z0-9_-]{43})$/.exec(request.headers.get('Authorization') ?? '');
+    need(match, 401, 'unauthorized');
+    await this.limitAuth(request, `backup:${match[2]}`);
+    const reader = this.one('SELECT * FROM backup_readers WHERE id = ?', match[2]);
+    need(reader && !reader.revoked && reader.token_hash === await secretHash(match[1]), 401, 'unauthorized');
+    this.permit({ role: 'backup_reader', revoked: reader.revoked }, 'backup.read');
+    const user = this.one('SELECT * FROM users WHERE id = ?', reader.user_id);
+    if (url.pathname === '/v1/backup/manifest') {
+      need(!url.search, 400, 'invalid_query');
+      return json({ vaultId: user.vault_id, revision: user.revision, keyGeneration: user.key_generation,
+        entries: this.sql.exec(`SELECT revision,created_at AS createdAt,byte_count AS bytes,digest FROM snapshots WHERE user_id = ?
+          AND (created_at >= ? OR revision = ?) ORDER BY revision DESC LIMIT 200`, user.id, this.now() - 30 * DAY, user.revision).toArray() });
+    }
+    const raw = url.searchParams.get('revision') ?? '';
+    need([...url.searchParams.keys()].length === 1 && /^[1-9][0-9]{0,15}$/.test(raw) && Number(raw) <= user.revision, 400, 'invalid_query');
+    const row = this.one('SELECT body,created_at FROM snapshots WHERE user_id = ? AND revision = ?', user.id, Number(raw));
+    need(row && (Number(raw) === user.revision || row.created_at >= this.now() - 30 * DAY), 404, 'snapshot_not_found');
+    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(row.body)))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return new Response(row.body, { headers: { 'Content-Type': 'application/vnd.authbox.backup+json', 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff', 'X-AuthBox-SHA256': digest } });
+  }
+
   readRoute(url, principal) {
     const path = url.pathname;
     if (path === '/v1/devices') {
       this.permit(principal, 'device.list'); need(!url.search, 400, 'invalid_query');
       return json({ devices: this.sql.exec('SELECT id,name,role,revoked,public_key IS NOT NULL AS hasKey FROM devices WHERE user_id = ? ORDER BY id', principal.user_id).toArray() });
+    }
+    if (path === '/v1/backup/readers') {
+      this.permit(principal, 'device.list'); need(!url.search, 400, 'invalid_query');
+      return json({ readers: this.sql.exec('SELECT id,name,created_at AS createdAt,revoked FROM backup_readers WHERE user_id = ? ORDER BY created_at DESC, id', principal.user_id).toArray() });
     }
     need(['/v1/vault/head', '/v1/vault/snapshot', '/v1/vault/changes', '/v1/vault/history', '/v1/vault/retired'].includes(path), 404, 'not_found');
     this.permit(principal, 'vault.read');

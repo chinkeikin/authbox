@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS snapshots (user_id TEXT NOT NULL, revision INTEGER NO
 CREATE TABLE IF NOT EXISTS entity_ids (user_id TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,id));
 CREATE TABLE IF NOT EXISTS nonces (user_id TEXT NOT NULL, generation INTEGER NOT NULL, nonce TEXT NOT NULL, record_digest TEXT NOT NULL, PRIMARY KEY(user_id,generation,nonce));
 CREATE TABLE IF NOT EXISTS operations (user_id TEXT NOT NULL, device_id TEXT NOT NULL, operation_id TEXT NOT NULL, request_hash TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id,device_id,operation_id));
+CREATE TABLE IF NOT EXISTS backup_readers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS backup_readers_user ON backup_readers(user_id);
 CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, window INTEGER NOT NULL, count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS google_flows (
   id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('login','bind')),

@@ -209,6 +209,32 @@ export async function runApiSuite(dispatch, { origin, fixtureToken, invites, onC
   await call('revoked-retry-denied', '/v1/vault/commit', { token: secondToken, payload: { payload: competing, proof: bProof }, expected: 401 });
   await clock();
 
+  const backupReader = crypto.randomUUID();
+  const backupToken = `ab1b.${backupReader}.${base64url(randomBytes(32))}`;
+  const backupIssue = { id: backupReader, name: 'Synthetic NAS', hash: await sha256(utf8(backupToken)) };
+  await call('backup-unissued-denied', '/v1/backup/manifest', { token: backupToken, expected: 401 });
+  await managed('backup-issue', '/v1/backup/readers/issue', 'backup.issue', backupIssue, manager, managerToken);
+  await managed('backup-issue-duplicate', '/v1/backup/readers/issue', 'backup.issue', backupIssue, manager, managerToken, 409);
+  const backupHead = (await call('backup-head-reference', '/v1/vault/head', { token: managerToken })).value;
+  const backupManifest = (await call('backup-manifest', '/v1/backup/manifest', { token: backupToken })).value;
+  assert.equal(backupManifest.vaultId, backupHead.vaultId); assert.equal(backupManifest.revision, backupHead.revision);
+  assert.equal(backupManifest.entries[0].revision, backupHead.revision);
+  const backupPulled = await call('backup-snapshot', `/v1/backup/snapshot?revision=${backupHead.revision}`, { token: backupToken });
+  assert.equal(backupPulled.text, (await call('backup-snapshot-reference', '/v1/vault/snapshot', { token: managerToken })).text);
+  assert.equal(JSON.parse(backupPulled.text).digest, backupManifest.entries[0].digest);
+  assert.equal(backupPulled.headers.get('X-AuthBox-SHA256'), Buffer.from(await crypto.subtle.digest('SHA-256', utf8(backupPulled.text))).toString('hex'));
+  await call('backup-query-rejected', `/v1/backup/snapshot?revision=${backupHead.revision}&userId=${other.user.id}`, { token: backupToken, expected: 400 });
+  await call('backup-token-not-a-session', '/v1/vault/head', { token: backupToken, expected: 401 });
+  await call('backup-token-cannot-manage', '/v1/challenges', { token: backupToken, payload: { operation: 'sync.commit', requestHash: await hash({}) }, expected: 401 });
+  await call('backup-token-cannot-write', '/v1/backup/manifest', { token: backupToken, payload: {}, expected: 405 });
+  await call('session-token-not-backup', '/v1/backup/manifest', { token: managerToken, expected: 401 });
+  await call('backup-wrong-secret', '/v1/backup/manifest', { token: `ab1b.${backupReader}.${base64url(randomBytes(32))}`, expected: 401 });
+  assert.deepEqual((await call('backup-readers', '/v1/backup/readers', { token: managerToken })).value.readers.map((row) => [row.id, row.name, row.revoked]), [[backupReader, 'Synthetic NAS', 0]]);
+  await managed('backup-revoke', '/v1/backup/readers/revoke', 'backup.revoke', { id: backupReader }, manager, managerToken);
+  await managed('backup-revoke-repeat', '/v1/backup/readers/revoke', 'backup.revoke', { id: backupReader }, manager, managerToken, 404);
+  await call('backup-revoked-denied', '/v1/backup/manifest', { token: backupToken, expected: 401 });
+  await clock();
+
   const prepare = (await call('password-prepare', '/v1/account/password/prepare', { token: managerToken,
     payload: { currentPassword: apiFixturePassword, newPassword: 'new platform password 🔐' } })).value;
   const passwordProof = { id: prepare.id, signature: await signChallenge(manager.keys.privateKey, prepare.payload) };
@@ -305,7 +331,7 @@ export async function runApiSuite(dispatch, { origin, fixtureToken, invites, onC
 
   return { results, checks: ['Registration and recovery fault rollback', 'Single-use invitation and account recovery', 'No plaintext credentials or vault data in SQLite',
     'Reader cannot mutate or escalate', 'Bound one-use device proofs', 'Same-user approvals and immediate revocation', 'Complete snapshot CAS and idempotency',
-    'Concurrent commits have one winner', 'Explicit history restore', 'Cross-user isolation', 'Refresh rotation and reuse revocation', 'Password reauthentication and change',
+    'Concurrent commits have one winner', 'Explicit history restore', 'Cross-user isolation', 'Read-only backup credential issue, isolation and revocation', 'Refresh rotation and reuse revocation', 'Password reauthentication and change',
     'Atomic VMK rotation, preserved history, idempotent receipt and device reauthorization',
     'Runtime reset persistence', 'Challenge, access and refresh expiry', 'Native Node verifies stored Argon2id profile'], generatedAt: new Date().toISOString() };
 }

@@ -29,7 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 private enum class SecurityPage(val title: String) {
     Overview("账号与设备"), Protection("本机保护"), Devices("设备授权"),
-    Sync("同步设置"), Rotation("保险库主密钥")
+    Sync("同步设置"), Rotation("保险库主密钥"), Backup("NAS 自动备份")
 }
 
 private fun roleLabel(role: String?): String = when (role) {
@@ -59,8 +59,10 @@ private fun roleLabel(role: String?): String = when (role) {
     enableQuick: (() -> Unit)? = null, disableQuick: (() -> Unit)? = null,
     prepareRotation: ((String, String, String) -> Unit)? = null, confirmRotation: ((String, Boolean) -> Unit)? = null,
     cancelRotation: (() -> Unit)? = null, email: String? = null,
-    copy: ((String) -> Unit)? = null) {
+    copy: ((String) -> Unit)? = null, loadBackup: (() -> Unit)? = null, issueBackup: (() -> Unit)? = null,
+    revokeBackup: ((String) -> Unit)? = null, dismissSecret: (() -> Unit)? = null) {
     var target by remember { mutableStateOf<Pair<DeviceInfo, Boolean>?>(null) }
+    var reader by remember { mutableStateOf<BackupReaderInfo?>(null) }
     val manager = state.role == "manager" && !state.busy
     var page by remember { mutableStateOf(SecurityPage.Overview) }
     val navigateBack: () -> Unit = { if (page == SecurityPage.Overview) back() else page = SecurityPage.Overview }
@@ -112,6 +114,11 @@ private fun roleLabel(role: String?): String = when (role) {
                                     if (onBackup != null) {
                                         HorizontalDivider()
                                         AuthMenuRow("备份与保险库", AppGlyph.Download, onBackup)
+                                    }
+                                    if (loadBackup != null && issueBackup != null && revokeBackup != null) {
+                                        HorizontalDivider()
+                                        AuthMenuRow(SecurityPage.Backup.title, AppGlyph.Cloud, { page = SecurityPage.Backup; loadBackup() },
+                                            "家用主机定时下载加密备份", state.role == "manager" && !state.busy)
                                     }
                                 }
                             }
@@ -174,6 +181,24 @@ private fun roleLabel(role: String?): String = when (role) {
                         }
                         item { SecurityBody("撤销后该设备将无法联网访问。已下载的密文和已取得的密钥仍保留在对方设备上。") }
                     }
+                    SecurityPage.Backup -> if (issueBackup != null) {
+                        item {
+                            AuthSection("备份凭据") {
+                                SecurityBody("生成一个只读凭据，填到家里的主机上。它只能下载加密后的备份，不能修改数据，也无法解开内容。")
+                                Button(issueBackup, enabled = manager, modifier = Modifier.fillMaxWidth()) { Text("生成备份凭据") }
+                            }
+                        }
+                        items(state.backupReaders, key = { it.id }) { entry ->
+                            AuthSection(entry.name) {
+                                DeviceId(entry.id)
+                                Text(if (entry.revoked) "已撤销" else "创建于 ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.createdAt))}",
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                if (manager && !entry.revoked) TextButton({ reader = entry },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("撤销凭据") }
+                            }
+                        }
+                        item { SecurityBody("撤销后对应主机立即无法下载新备份，已下载的文件仍保留在主机上。") }
+                    }
                     SecurityPage.Rotation -> if (prepareRotation != null && confirmRotation != null && cancelRotation != null) item {
                         AuthSection(if (state.rotation == null) "轮换主密钥前" else "当前轮换") {
                             KeyRotationPanel(state, prepareRotation, confirmRotation, cancelRotation, copy)
@@ -192,4 +217,19 @@ private fun roleLabel(role: String?): String = when (role) {
             confirmButton = { TextButton({ target = null; update(device.id, approve) }, enabled = manager) { Text("确认操作") } },
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
     }
+    reader?.let { entry ->
+        CloseOnBackground { reader = null }
+        AlertDialog(onDismissRequest = { reader = null }, title = { Text("撤销备份凭据？") },
+            text = { Text("${entry.name}\n${entry.id}\n撤销后这台主机不能再下载备份，需要重新生成凭据才能恢复。") },
+            confirmButton = { TextButton({ reader = null; revokeBackup?.invoke(entry.id) }, enabled = manager) { Text("确认撤销") } },
+            dismissButton = { TextButton({ reader = null }) { Text("取消") } })
+    }
+    val secret = state.recovery.singleOrNull()?.takeIf { it.startsWith("ab1b.") }
+    if (secret != null && dismissSecret != null) AlertDialog(onDismissRequest = {}, title = { Text("保存备份凭据") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecurityBody("只显示这一次。请复制后填到家用主机，不要发给别人。")
+            Text(secret, Modifier.testTag("backup-token"), style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+        } },
+        confirmButton = { TextButton(dismissSecret) { Text("已保存") } },
+        dismissButton = { if (copy != null) TextButton({ copy(secret) }) { Text("复制") } })
 }

@@ -44,7 +44,8 @@ data class ScreenState(val busy: Boolean = false, val message: String = "请配�
     val unlocked: Boolean = false, val pending: Boolean = false, val revision: Long? = null,
     val rows: List<AccountRow> = emptyList(), val recovery: List<String> = emptyList(),
     val entities: List<VaultEntity> = emptyList(), val canEdit: Boolean = false,
-    val importPreview: ImportPreview = ImportPreview(), val deviceId: String? = null, val devices: List<DeviceInfo> = emptyList(), val preparedExport: String? = null,
+    val importPreview: ImportPreview = ImportPreview(), val deviceId: String? = null, val devices: List<DeviceInfo> = emptyList(),
+    val backupReaders: List<BackupReaderInfo> = emptyList(), val preparedExport: String? = null,
     val registration: RegistrationInfo? = null,
     val history: HistoryPage? = null, val review: ReviewView? = null, val savedVersions: List<SavedVersionInfo> = emptyList(),
     val hasReview: Boolean = false, val conflict: Boolean = false, val syncReady: Boolean = false,
@@ -76,6 +77,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var history: HistoryPage? = null
     private var imports = ImportSession()
     @Volatile private var devices = emptyList<DeviceInfo>()
+    @Volatile private var backupReaders = emptyList<BackupReaderInfo>()
     @Volatile private var preparedExport: String? = null
 
     init {
@@ -114,7 +116,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
             if (!foreground || epoch != generation) {
                 withContext(Dispatchers.IO) { repository?.lock() }
             }
-            if (repository?.role() != "manager") devices = emptyList()
+            if (repository?.role() != "manager") { devices = emptyList(); backupReaders = emptyList() }
             val snapshot = withContext(Dispatchers.IO) { readState() }
             mutable.value = if (foreground && epoch == generation) snapshot.copy(message = message, recovery = materials ?: emptyList())
                 else snapshot.copy(message = message, unlocked = false, rows = emptyList(), entities = emptyList(), recovery = emptyList(),
@@ -165,6 +167,7 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
             ScreenState(role = active.role(), unlocked = foreground && active.isUnlocked(), pending = active.hasLocalChanges(), revision = active.revision(), rows = rows,
                 entities = entities, canEdit = active.role() == "manager" && !active.hasPending() && !active.hasReview() && !active.hasRotation(), deviceId = active.deviceId(),
                 devices = if (foreground && active.role() == "manager") devices else emptyList(),
+                backupReaders = if (foreground && active.role() == "manager") backupReaders else emptyList(),
                 preparedExport = preparedExport,
                 registration = active.registrationInfo(),
                 history = if (foreground && active.isUnlocked()) history else null, review = if (foreground) active.reviewView() else null,
@@ -405,6 +408,15 @@ class AuthBoxViewModel(application: Application) : AndroidViewModel(application)
         perform(origin, user) { it.logout(); null }
     }
     fun loadDevices(origin: String, user: String) = perform(origin, user) { devices = it.devices(); null }
+    fun loadBackupReaders(origin: String, user: String) = perform(origin, user) { backupReaders = it.backupReaders(); null }
+    fun issueBackupReader(origin: String, user: String) = perform(origin, user) {
+        val secret = it.issueBackupReader("NAS 备份")
+        backupReaders = runCatching { it.backupReaders() }.getOrDefault(backupReaders)
+        listOf(secret)
+    }
+    fun revokeBackupReader(origin: String, user: String, id: String) = perform(origin, user) {
+        it.revokeBackupReader(id); backupReaders = it.backupReaders(); null
+    }
     fun updateDevice(origin: String, user: String, id: String, approve: Boolean) = perform(origin, user) {
         it.updateDevice(id, approve); devices = if (it.role() == "manager") it.devices() else emptyList(); null
     }

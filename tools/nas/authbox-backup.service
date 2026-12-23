@@ -1,0 +1,9 @@
+[Unit]
+Description=AuthBox encrypted backup pull
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/apps/authbox-backup/authbox_backup.py run
+NoNewPrivileges=true

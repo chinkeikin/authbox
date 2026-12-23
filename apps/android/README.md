@@ -109,6 +109,10 @@ adb -s <PHB110序列号> shell am instrument -w -e class com.authbox.android.Key
 
 测试安装前比对本机构建与手机 APK 的 SHA256，相同文件跳过重复安装；需要更新时仍走手机正常系统确认。摄像头实扫、真实迁移、故障恢复演练和发布验收按最新安排放在功能开发完成后。
 
+## NAS 自动备份
+
+管理设备在「账号与设备 → NAS 自动备份」生成只读备份凭据。凭据只显示一次，可复制；列表显示创建时间并可撤销。主机端见 [拉取程序说明](../../tools/nas/README.md)。
+
 ## 发布构建
 
 版本为 1.0.0。发布签名从被 Git 忽略的 `apps/android/local.properties` 读取，四项都填写后 `assembleRelease` 才会签名：

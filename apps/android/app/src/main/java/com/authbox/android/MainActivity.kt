@@ -201,6 +201,8 @@ class MainActivity : ComponentActivity() {
             { activity.requestQuick(false, true, origin, username) }, { model.disableQuick(origin, username) },
             { secret, purpose, password -> model.prepareRotation(origin, username, secret, purpose, password) },
             { id, saved -> model.confirmRotation(origin, username, id, saved) }, { model.cancelRotation(origin, username) },
+            loadBackup = { model.loadBackupReaders(origin, username) }, issueBackup = { model.issueBackupReader(origin, username) },
+            revokeBackup = { model.revokeBackupReader(origin, username, it) }, dismissSecret = model::dismissRecovery,
             email = google.email.ifEmpty { null }, copy = {
                 activity.copySensitive(it)
                 android.widget.Toast.makeText(activity, "已复制，稍后会自动清除剪贴板", android.widget.Toast.LENGTH_SHORT).show()

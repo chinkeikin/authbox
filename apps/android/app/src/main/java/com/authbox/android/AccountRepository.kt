@@ -67,6 +67,7 @@ open class ApiClient(val origin: String, private val headers: Map<String, String
 internal fun accountNamespace(origin: String, username: String): String = "authbox.account." + MessageDigest.getInstance("SHA-256")
     .digest("$origin/$username".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 
+data class BackupReaderInfo(val id: String, val name: String, val createdAt: Long, val revoked: Boolean)
 data class DeviceInfo(val id: String, val name: String, val role: String, val revoked: Boolean, val hasKey: Boolean)
 data class RegistrationInfo(val vaultId: String, val entities: Int, val sourceVaultId: String? = null, val sourceRevision: Long? = null)
 data class RotationInfo(val id: String, val generation: Long, val submitted: Boolean)
@@ -395,6 +396,38 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
             require(revoked in 0L..1L && key in 0L..1L)
             DeviceInfo(id, text(entry, "name"), role, revoked == 1L, key == 1L)
         }.also { require(it.map { device -> device.id }.toSet().size == it.size) }
+    }
+
+    @Synchronized fun backupReaders(): List<BackupReaderInfo> {
+        val response = JSONObject(api.request("/v1/backup/readers", access = managerAccess()))
+        fields(response, "readers")
+        val readers = response.getJSONArray("readers")
+        require(readers.length() <= 64)
+        return (0 until readers.length()).map { index ->
+            val entry = readers.getJSONObject(index)
+            fields(entry, "id", "name", "createdAt", "revoked")
+            val id = text(entry, "id"); uuid(id)
+            val revoked = number(entry, "revoked", 0); require(revoked in 0L..1L)
+            BackupReaderInfo(id, text(entry, "name"), number(entry, "createdAt"), revoked == 1L)
+        }
+    }
+
+    @Synchronized fun issueBackupReader(name: String): String {
+        val id = UUID.randomUUID().toString()
+        val secret = "ab1b.$id." + b64(randomBytes(32))
+        val payload = obj("id" to id, "name" to name, "hash" to sha(secret.toByteArray(Charsets.UTF_8)))
+        val token = managerAccess()
+        val proof = managementProof("backup.issue", payload, token)
+        require(JSONObject(api.request("/v1/backup/readers/issue", obj("payload" to payload, "proof" to proof), token)).getBoolean("issued"))
+        return secret
+    }
+
+    @Synchronized fun revokeBackupReader(id: String) {
+        uuid(id)
+        val token = managerAccess()
+        val payload = obj("id" to id)
+        val proof = managementProof("backup.revoke", payload, token)
+        require(JSONObject(api.request("/v1/backup/readers/revoke", obj("payload" to payload, "proof" to proof), token)).getBoolean("revoked"))
     }
 
     @Synchronized fun updateDevice(id: String, approve: Boolean) {

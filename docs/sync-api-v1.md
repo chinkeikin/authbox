@@ -75,7 +75,7 @@ subject 为用户 UUID；注册、device-login、恢复等未登录流程使用�
 | --- | --- |
 | reader | 读当前密文/版本/自己的历史，刷新及注销自己的会话 |
 | manager | reader 能力；查看本账号设备；带私钥证明提交快照、轮换主密钥、审批/撤销设备、改平台密码、轮换账号恢复码 |
-| backup_reader | 仅备份接口读取清单及完整密文快照，不能用作用户会话；专用凭据 API 留到 NAS 步骤实现 |
+| backup_reader | 仅备份接口读取清单及完整密文快照，不能用作用户会话；由管理设备通过 `POST /v1/backup/readers/issue`（payload 为 `id`、`name`、`hash`）签发、`/v1/backup/readers/revoke` 撤销、`GET /v1/backup/readers` 列出；凭据 `ab1b.<id>.<随机值>` 由客户端生成，服务端只存 SHA-256。持有者只能 `GET /v1/backup/manifest` 和 `GET /v1/backup/snapshot?revision=N`，后者附带 `X-AuthBox-SHA256`；每账号最多 4 个有效凭据，账号恢复时全部撤销 |
 
 管理员身份只限所属账号。读权限不能生成管理挑战。修改前后均检查当前授权。Google 快捷登录为新设备签发 reader 会话，已授权的设备可以用该设备的签名证明重新取得原有角色。
 
