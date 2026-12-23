@@ -37,7 +37,7 @@ const loginButton = element('button', '登录只读设备', 'primary'); loginBut
 const googleStart = button('使用 Google 登录', () => run(async () => {
   const { launchUrl } = await call('google-start');
   await chrome.tabs.create({ url: launchUrl });
-}, '请在浏览器标签页完成授权，再回到 AuthBox。'));
+}, '请在浏览器标签页完成授权，再回到 AuthBox。'), 'primary');
 googleStart.id = 'google-start'; googleStart.hidden = true;
 const googleComplete = button('检查 Google 授权结果', () => run(async () => {
   const { pending } = await call('google-complete');
@@ -48,19 +48,21 @@ const googleComplete = button('检查 Google 授权结果', () => run(async () =
 googleComplete.id = 'google-complete'; googleComplete.hidden = true;
 const googleCancel = button('取消 Google 登录', () => run(() => call('google-cancel')), 'quiet');
 googleCancel.id = 'google-cancel'; googleCancel.hidden = true;
-loginForm.append(element('h2', '连接你的保险库'), element('p', '使用自己的平台账号登录，保险库密码在下一步输入。', 'muted'),
-  accountField.wrapper, loginField.wrapper, loginButton, googleStart, googleComplete, googleCancel);
+const passwordLogin = element('details'); passwordLogin.id = 'password-login';
+passwordLogin.append(element('summary', '使用平台账号和密码登录'), accountField.wrapper, loginField.wrapper, loginButton);
+loginForm.append(element('h2', '登录 AuthBox'), element('p', '使用和手机相同的 Google 账号登录，下一步输入主密码。', 'muted'),
+  googleStart, googleComplete, googleCancel, passwordLogin);
 loginForm.addEventListener('submit', (event) => {
   event.preventDefault(); const user = accountField.input.value; let password = loginField.input.value; loginField.input.value = '';
   run(async () => { await call('login', { origin: AUTHBOX_API_ORIGIN, user, password }); password = ''; await synchronize(true, true); }, '登录成功，请解锁保险库');
 });
 const unlockForm = element('form', undefined, 'panel'); unlockForm.id = 'unlock-form';
-const vaultField = field('保险库密码', 'password', 'vault-password'); vaultField.input.maxLength = 1024;
+const vaultField = field('主密码', 'password', 'vault-password'); vaultField.input.maxLength = 1024;
 const cached = element('input'); cached.type = 'checkbox'; cached.id = 'cached';
 const cachedLabel = element('label', undefined, 'check'); cachedLabel.append(cached, element('span', '使用已验证的离线缓存'));
 const candidateText = element('p', '', 'muted'); candidateText.id = 'candidate';
 const unlockButton = element('button', '解锁', 'primary'); unlockButton.type = 'submit';
-unlockForm.append(element('h2', '解锁保险库'), candidateText, vaultField.wrapper, cachedLabel, unlockButton);
+unlockForm.append(element('h2', '输入主密码'), candidateText, vaultField.wrapper, cachedLabel, unlockButton);
 unlockForm.addEventListener('submit', (event) => {
   event.preventDefault(); let password = vaultField.input.value; vaultField.input.value = '';
   run(async () => { const result = await call('unlock', { password, cached: cached.checked }); password = ''; filters.limit = 50; return result; }, '保险库已解锁');
@@ -206,4 +208,4 @@ chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session
 connect();
 setInterval(async () => { if (!active || busy) return; await refresh(); if (status && !status.needsLogin && Date.now() >= nextSync) await synchronize(false); }, 1000);
 refresh().then(() => { if (status && !status.needsLogin) synchronize(false); });
-call('google-capability').then((enabled) => { googleEnabled = enabled; return refresh(); }, () => {});
+call('google-capability').then((enabled) => { googleEnabled = enabled; passwordLogin.open = !enabled; return refresh(); }, () => {});

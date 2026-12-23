@@ -200,7 +200,7 @@ export class ReaderController {
     } catch (error) {
       if (error.status === 401) {
         await this.storage.session.remove('googleLogin');
-        const messages = { google_not_linked: '该 Google 账号尚未绑定，请先在 Android 端绑定', google_authorization_failed: 'Google 授权未完成，请重试' };
+        const messages = { google_not_linked: '这个 Google 账号还没有创建 AuthBox，请先在手机上完成首次设置', google_authorization_failed: 'Google 授权未完成，请重试' };
         throw new ReaderError(error.code, messages[error.code] ?? 'Google 授权已失效，请重试', 401);
       }
       throw error;

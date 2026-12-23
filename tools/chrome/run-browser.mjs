@@ -21,6 +21,7 @@ try {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') console.log(JSON.stringify({ browserConsole: message.text() })); });
   page.on('requestfailed', (request) => console.log(JSON.stringify({ networkFailure: request.failure()?.errorText })));
+  await page.locator('#password-login').evaluate((node) => { node.open = true; });
   await page.locator('#login-password').fill(fixture.account.password); await page.waitForTimeout(1200);
   assert.equal(await page.locator('#login-password').inputValue(), fixture.account.password);
   await login(page, fixture.account);

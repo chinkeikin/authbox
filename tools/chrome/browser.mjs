@@ -33,6 +33,7 @@ export async function waitRows(page, count) {
   await page.waitForFunction((count) => document.querySelectorAll('#accounts .account').length === count, count, { timeout: 20000 });
 }
 export async function login(page, account) {
+  await page.locator('#password-login').evaluate((node) => { node.open = true; });
   if (await page.locator('#username').getAttribute('readonly') === null) await page.locator('#username').fill(account.username);
   else assert.equal(await page.locator('#username').inputValue(), account.username);
   await page.locator('#login-password').fill(account.password);
