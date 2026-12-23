@@ -45,7 +45,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             try { withContext(Dispatchers.IO) { operation() }; completed = true }
             catch (error: Exception) {
                 message = when (error) {
-                    is javax.crypto.AEADBadTagException -> "解密失败：密码、恢复密钥不正确或备份损坏"
+                    is javax.crypto.AEADBadTagException -> "解密失败：密码、紧急恢复码不正确或备份损坏"
                     is java.io.IOException -> "文件操作未确认，原保险库已保留；请检查目标文件后重试"
                     else -> error.message?.takeIf { it.any { c -> c.code > 127 } } ?: "备份内容或输入不符合协议"
                 }
@@ -69,7 +69,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         job.invokeOnCompletion { error -> if (error != null) completion?.invoke(false) }
     }
 
-    fun selectFile(uri: Uri) = perform("文件已读取，请输入保险库密码或恢复密钥解密预览") {
+    fun selectFile(uri: Uri) = perform("文件已读取，请输入主密码或紧急恢复码解密预览") {
         val encoded = BackupFiles.read(getApplication(), uri)
         store.lock(); selected = encoded
     }
@@ -94,9 +94,10 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     fun generateRecoveryKey() = perform("新密钥仅在本次界面显示，保存后再确认更新") {
         require(store.isUnlocked()) { "请先解锁离线保险库" }; recovery = VaultCrypto.newRecoveryKey()
     }
+    fun dismissRecoveryKey() { recovery = null; mutable.value = mutable.value.copy(recoveryKey = null) }
     fun confirmRecoveryKey(saved: Boolean) {
         val key = recovery
-        perform("离线恢复密钥已更新，请重新导出备份") { store.rewrap(requireNotNull(key) { "请重新生成恢复密钥" }, "recovery", saved) }
+        perform("离线紧急恢复码已更新，请重新导出备份") { store.rewrap(requireNotNull(key) { "请重新生成紧急恢复码" }, "recovery", saved) }
     }
     fun prepareExport() = perform("请选择导出文件保存位置") { export = store.exportBackup() }
     fun clearExport() { export = null; mutable.value = mutable.value.copy(preparedExport = null) }
@@ -117,7 +118,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun onHidden(graceMillis: Long = 0) {
         val state = mutable.value
-        val retain = graceMillis in 1..60000 && state.local.unlocked && !state.busy && !interacting && state.preview == null &&
+        val retain = graceMillis > 0 && state.local.unlocked && !state.busy && !interacting && state.preview == null &&
             state.recoveryKey == null && selected == null && export == null
         foreground = false
         if (!retain) lock() else {

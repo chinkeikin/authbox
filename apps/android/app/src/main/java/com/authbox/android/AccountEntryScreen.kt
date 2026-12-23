@@ -4,192 +4,126 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 
-private enum class EntryPage { Login, Unlock, Register }
+private enum class EntryPage { Welcome, Waiting, Setup, Unlock }
 
 @Composable
 internal fun AccountEntryScreen(
     model: AuthBoxViewModel, state: ScreenState, google: GoogleUiState, origin: String, username: String,
-    onIdentity: (String, String) -> Unit, registration: Boolean, onRegistration: (Boolean) -> Unit,
-    kitTarget: Uri?, chooseRecoveryTarget: () -> Unit, pendingImageCount: Int, openGoogle: (Uri) -> Boolean,
-    openFiles: () -> Unit, openSettings: () -> Unit, openHistory: () -> Unit, openRecovery: (String, String) -> Unit,
-    quickUnlock: () -> Unit
+    onIdentity: (String, String) -> Unit, pendingImageCount: Int, openGoogle: (Uri) -> Boolean,
+    openFiles: () -> Unit, openSettings: () -> Unit, openHistory: () -> Unit,
+    quickAvailable: Boolean, quickUnlock: () -> Unit, enableQuick: (Boolean) -> Unit
 ) {
-    var selectedPage by remember { mutableStateOf<EntryPage?>(null) }
-    var address by remember(origin) { mutableStateOf(origin) }
-    var user by remember(username) { mutableStateOf(username) }
-    val cached = state.revision != null
-    val defaultPage = if (cached || state.role != null) EntryPage.Unlock else EntryPage.Login
+    var server by remember { mutableStateOf(false) }
     val page = when {
-        registration -> EntryPage.Register
-        google.loginPending -> EntryPage.Login
-        else -> selectedPage ?: defaultPage
+        google.identity != null -> EntryPage.Setup
+        google.loginPending -> EntryPage.Waiting
+        state.revision != null || state.role != null -> EntryPage.Unlock
+        else -> EntryPage.Welcome
     }
-    val service = address.trim().trimEnd('/')
-    val account = user.trim()
-    val validAddress = remember(service) { runCatching { ApiClient(service) }.isSuccess }
-    val validAccount = remember(account) { account.matches(Regex("[a-z][a-z0-9_]{2,31}")) }
-    val identityReady = validAddress && validAccount
     val enabled = !state.busy
-    val manualUnlock = page == EntryPage.Unlock && selectedPage == EntryPage.Unlock && defaultPage == EntryPage.Login
-    val rememberIdentity = { onIdentity(service, account) }
-    val goHome = {
-        if (google.loginPending) model.cancelGoogle()
-        if (registration) { model.lock(); onRegistration(false) }
-        selectedPage = null
-        address = origin
-        user = username
-    }
-    BackHandler(enabled = registration || selectedPage != null || google.loginPending) { if (enabled) goHome() }
-    LaunchedEffect(registration, state.role) {
-        if (registration && state.role != null) { selectedPage = null; onRegistration(false) }
-    }
-    val scroll = key(page, state.registrationMaterialId != null) { rememberScrollState() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(scroll),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AuthBrand(size = 34.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("AuthBox", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (!registration) {
-                    TextButton(openFiles, enabled = enabled) {
-                        AuthGlyph(AppGlyph.Folder, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("备份与保险库")
-                    }
-                } else TextButton(goHome, enabled = enabled) { Text("返回登录") }
-            }
-            EntryHeading(
+    val signIn = { model.signIn(origin, openGoogle) }
+    BackHandler(enabled = page == EntryPage.Waiting || page == EntryPage.Setup) { if (enabled) model.cancelGoogle() }
+    val scroll = key(page) { rememberScrollState() }
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        Column(Modifier.fillMaxWidth().heightIn(min = maxHeight).verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Spacer(Modifier.height(if (page == EntryPage.Welcome) 56.dp else 28.dp))
                 when (page) {
-                    EntryPage.Login -> "登录账号"
-                    EntryPage.Unlock -> "解锁保险库"
-                    EntryPage.Register -> "创建账号"
-                },
-                when (page) {
-                    EntryPage.Login -> "连接你的 AuthBox 服务，登录后即可同步验证码。"
-                    EntryPage.Unlock -> if (manualUnlock) "输入曾在此设备使用的账号和服务地址。" else
-                        if (cached) "解锁后即可查看这台设备上的验证码。" else "首次使用此设备，先下载加密保险库。"
-                    EntryPage.Register -> if (state.registrationMaterialId == null) "先为新保险库设置密码并保存恢复材料。" else "恢复材料已写入。设置平台登录密码后即可注册。"
-                },
-                when (page) {
-                    EntryPage.Login -> AppGlyph.User
-                    EntryPage.Unlock -> AppGlyph.Lock
-                    EntryPage.Register -> AppGlyph.Key
+                    EntryPage.Welcome -> EntryHero("AuthBox", "你的两步验证码，只有你能解开")
+                    EntryPage.Waiting -> EntryHero("等待 Google 授权", "在浏览器中选择账号，完成后会自动回到这里。")
+                    EntryPage.Setup -> EntryHero("设置主密码", "主密码用来加密你的验证码。换新手机时输入一次即可，忘记后无法找回。",
+                        google.identity?.email)
+                    EntryPage.Unlock -> EntryHero(if (state.revision != null) "欢迎回来" else "输入主密码",
+                        if (state.revision != null) "解锁后即可查看验证码。" else "首次在这台设备使用，输入主密码取回你的验证码。",
+                        google.email.ifEmpty { null })
                 }
-            )
-            if (pendingImageCount > 0) EntryNotice("已选择 ${pendingImageCount} 张二维码图片，将在解锁后导入。")
-            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (state.message !in setOf("", "操作完成", "正在处理…", "请配置服务地址并登录")) EntryNotice(state.message)
-            key(page) {
-                when (page) {
-                    EntryPage.Login -> {
-                        EntryIdentityFields(address, { address = it }, user, { user = it }, enabled && !google.loginPending, validAddress, validAccount)
-                        LoginControls(model, state, google, service, account, identityReady,
-                            (cached || state.role != null) && service == origin && account == username, openGoogle, rememberIdentity,
-                            onSignedIn = { selectedPage = null })
-                        if (!google.loginPending) {
-                            if (state.role == null) {
-                                OutlinedButton({ onRegistration(true) }, Modifier.fillMaxWidth(), enabled = enabled) { Text("新建平台账号") }
-                            }
-                            TextButton({
-                                if (defaultPage == EntryPage.Unlock) goHome() else selectedPage = EntryPage.Unlock
-                            }, enabled = enabled) { Text("打开本机保险库") }
+                Spacer(Modifier.height(10.dp))
+                if (pendingImageCount > 0) EntryNotice("已选择 ${pendingImageCount} 张二维码图片，将在解锁后导入。")
+                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.message !in setOf("", "操作完成", "正在处理…", "请配置服务地址并登录")) EntryNotice(state.message)
+                key(page) {
+                    when (page) {
+                        EntryPage.Welcome -> {
+                            val ready = remember(origin) { runCatching { ApiClient(origin) }.isSuccess }
+                            if (!ready) EntryNotice("还没有配置服务器，请先在「服务器设置」中填写。")
+                            GoogleButton("使用 Google 登录", signIn, enabled && ready)
+                            TextButton(openFiles, enabled = enabled) { Text("从备份文件恢复") }
                         }
+                        EntryPage.Waiting -> {
+                            LaunchedEffect(google.returned) { if (google.returned) model.continueSignIn(onIdentity) }
+                            Button({ model.continueSignIn(onIdentity) }, Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = enabled) { Text("我已完成授权") }
+                            TextButton(model::cancelGoogle, enabled = enabled) { Text("取消") }
+                        }
+                        EntryPage.Setup -> SetupControls(enabled, { model.createAccount(it, onIdentity) }, model::cancelGoogle)
+                        EntryPage.Unlock -> UnlockControls(state, quickAvailable, quickUnlock, enableQuick,
+                            unlock = { secret, purpose -> model.unlock(origin, username, secret, purpose) },
+                            download = { secret, purpose -> model.download(origin, username, secret, purpose) })
                     }
-                    EntryPage.Unlock -> {
-                        if (manualUnlock) EntryIdentityFields(address, { address = it }, user, { user = it }, enabled, validAddress, validAccount)
-                        else EntryAccount(user, service, state.role, state.revision)
-                        UnlockControls(state, identityReady, quickUnlock,
-                            unlock = { secret, purpose ->
-                                rememberIdentity()
-                                model.unlock(service, account, secret, purpose)
-                            },
-                            download = { secret, purpose ->
-                                rememberIdentity()
-                                model.download(service, account, secret, purpose)
-                            })
-                        if (state.pending) {
-                            EntryNotice("本机有待上传的修改。")
-                            TextButton({ model.upload(origin, username) }, enabled = enabled && state.role == "manager" && !state.hasReview) { Text("重试上传") }
-                        }
-                        TextButton({ selectedPage = EntryPage.Login }, enabled = enabled) {
-                            AuthGlyph(AppGlyph.User, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (state.role == null) "登录平台账号" else "重新登录或切换账号")
-                        }
+                }
+                if (page == EntryPage.Unlock) {
+                    if (state.pending) {
+                        EntryNotice("本机有待上传的修改。")
+                        TextButton({ model.upload(origin, username) }, enabled = enabled && state.role == "manager" && !state.hasReview) { Text("重试上传") }
                     }
-                    EntryPage.Register -> {
-                        val ready = state.registrationMaterialId != null && state.recovery.isNotEmpty()
-                        if (!ready) EntryIdentityFields(address, { address = it }, user, { user = it }, enabled, validAddress, validAccount)
-                        RegistrationControls(state, kitTarget != null, identityReady, chooseRecoveryTarget,
-                            prepare = { secret -> rememberIdentity(); model.prepare(service, account, secret, kitTarget) },
-                            register = { secret, invite, saved -> model.register(service, account, secret, invite, saved) })
+                    if (state.role == null) {
+                        EntryNotice("登录已过期，验证码仍可离线使用。重新登录后恢复同步。")
+                        GoogleButton("重新登录 Google", signIn, enabled, primary = false)
                     }
                 }
             }
-            if (!registration) {
-                AuthSection("账号选项") {
-                    AuthMenuRow("用账号恢复码恢复", AppGlyph.Recovery, { openRecovery(service, account) },
-                        detail = if (identityReady) null else "先填写服务地址和平台账号", enabled = enabled && identityReady)
-                    AuthMenuRow("账号与设备", AppGlyph.Settings, openSettings, enabled = enabled)
-                    if (state.role == "manager") AuthMenuRow("冲突与历史", AppGlyph.History, openHistory, enabled = enabled)
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (page == EntryPage.Welcome) TextButton({ server = true }, enabled = enabled) {
+                    Text("服务器设置", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                 }
-                if (state.role != null) EntrySessionMenu(enabled, { model.refresh(origin, username) }, { model.logout(origin, username) })
+                if (page == EntryPage.Unlock) EntryMore(state, enabled, openSettings, openHistory, openFiles, signIn,
+                    { model.logout(origin, username) })
             }
         }
     }
+    if (server) ServerDialog(origin, { server = false }) { server = false; onIdentity(it, "") }
 }
 
 @Composable
-private fun EntryHeading(title: String, detail: String, glyph: AppGlyph) {
+private fun EntryHero(title: String, detail: String, email: String? = null) {
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, shape = MaterialTheme.shapes.extraLarge) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(detail, style = MaterialTheme.typography.bodyMedium)
-            }
-            Surface(shape = MaterialTheme.shapes.large, color = colors.surface.copy(alpha = .65f)) {
-                Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-                    AuthGlyph(glyph, Modifier.size(28.dp), tint = colors.primary)
-                }
-            }
+    if (email == null) AuthBrand(size = 76.dp) else Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+            Text(email.take(1).uppercase(), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineLarge)
         }
     }
-}
-
-@Composable
-private fun EntryAccount(user: String, service: String, role: String?, revision: Long?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        AuthGlyph(AppGlyph.User, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        Column {
-            Text("${user} · ${service.removePrefix("https://")}", style = MaterialTheme.typography.titleMedium)
-            val permission = when (role) { "manager" -> "管理设备"; "reader" -> "只读设备（可由管理设备授权）"; else -> "本机离线副本" }
-            Text(if (revision == null) permission else "$permission · 本机版本 $revision",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    Spacer(Modifier.height(4.dp))
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+    if (email != null) Text(email, style = MaterialTheme.typography.titleSmall, color = colors.primary, textAlign = TextAlign.Center)
+    Text(detail, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
 }
 
 @Composable
@@ -201,118 +135,74 @@ private fun EntryNotice(message: String) {
 }
 
 @Composable
-private fun EntryIdentityFields(address: String, setAddress: (String) -> Unit, user: String, setUser: (String) -> Unit,
-                                enabled: Boolean, validAddress: Boolean, validAccount: Boolean) {
-    val badAddress = address.isNotBlank() && !validAddress
-    val badAccount = user.isNotBlank() && !validAccount
-    OutlinedTextField(address, setAddress, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
-        shape = MaterialTheme.shapes.medium, label = { Text("服务地址") },
-        placeholder = { Text("https://authbox.example.com") },
-        isError = badAddress, supportingText = if (badAddress) {{ Text("输入 HTTPS 域名，例如 https://authbox.example.com") }} else null,
-        leadingIcon = { AuthGlyph(AppGlyph.Cloud) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
-    OutlinedTextField(user, setUser, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
-        shape = MaterialTheme.shapes.medium, label = { Text("平台账号") }, leadingIcon = { AuthGlyph(AppGlyph.User) },
-        isError = badAccount, supportingText = if (badAccount) {{ Text("使用 3–32 位小写字母、数字或下划线，以字母开头") }} else null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next))
+private fun GoogleButton(label: String, onClick: () -> Unit, enabled: Boolean, primary: Boolean = true) {
+    val content: @Composable RowScope.() -> Unit = {
+        Surface(shape = CircleShape, color = Color.White) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Text("G", Modifier.clearAndSetSemantics {}, color = Color(0xFF4285F4), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium)
+    }
+    val modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+    if (primary) Button(onClick, modifier, enabled = enabled, content = content)
+    else OutlinedButton(onClick, modifier, enabled = enabled, content = content)
 }
 
 @Composable
-private fun LoginControls(model: AuthBoxViewModel, state: ScreenState, google: GoogleUiState, service: String, user: String,
-                          identityReady: Boolean, knownDevice: Boolean, openGoogle: (Uri) -> Boolean, onIdentity: () -> Unit, onSignedIn: () -> Unit) {
+private fun SetupControls(enabled: Boolean, create: (String) -> Unit, cancel: () -> Unit) {
     var password by remember { mutableStateOf("") }
-    var existing by remember(service, user, knownDevice) { mutableStateOf(knownDevice) }
-    var googleEnabled by remember(service) { mutableStateOf(false) }
-    CloseOnBackground { password = "" }
-    LaunchedEffect(service) {
-        if (service.startsWith("https://")) { delay(350); googleEnabled = model.googleEnabled(service) }
-    }
-    if (google.loginPending) {
-        Button({ model.checkGoogle(service, user, false, onSignedIn) }, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("检查 Google 授权结果") }
-        TextButton(model::cancelGoogle, enabled = !state.busy) { Text("取消 Google 登录") }
-        return
-    }
-    EntrySecret(password, { password = it }, "登录密码", !state.busy)
-    AuthCheckRow(existing, { existing = it }, "使用本机已有设备身份重新登录", enabled = !state.busy)
+    var repeat by remember { mutableStateOf("") }
+    CloseOnBackground { password = ""; repeat = "" }
+    EntrySecret(password, { password = it }, "主密码", enabled, byteRange = 8..1024)
+    EntrySecret(repeat, { repeat = it }, "再输入一次", enabled, mismatch = repeat.isNotEmpty() && repeat != password)
     Button({
-        val secret = password
-        password = ""
-        onIdentity()
-        model.login(service, user, secret, existing, onSignedIn)
-    }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = !state.busy && identityReady && password.isNotEmpty()) { Text("登录") }
-    if (googleEnabled) OutlinedButton({
-        onIdentity()
-        model.startGoogle(service, user, existing, launch = openGoogle)
-    }, Modifier.fillMaxWidth(), enabled = !state.busy && identityReady) { Text("使用 Google 登录") }
+        val input = password
+        password = ""; repeat = ""
+        create(input)
+    }, Modifier.fillMaxWidth().heightIn(min = 54.dp),
+        enabled = enabled && password.toByteArray(Charsets.UTF_8).size in 8..1024 && password == repeat) { Text("创建并开始使用") }
+    TextButton(cancel, enabled = enabled) { Text("换一个 Google 账号") }
 }
 
 @Composable
-private fun UnlockControls(state: ScreenState, identityReady: Boolean, quickUnlock: () -> Unit,
+private fun UnlockControls(state: ScreenState, quickAvailable: Boolean, quickUnlock: () -> Unit, enableQuick: (Boolean) -> Unit,
                            unlock: (String, String) -> Unit, download: (String, String) -> Unit) {
     var recovery by remember { mutableStateOf(false) }
     var secret by remember { mutableStateOf("") }
+    var quick by remember { mutableStateOf(true) }
     CloseOnBackground { secret = "" }
-    val cached = state.revision != null || state.role == null
+    val cached = state.revision != null
     val allowDownload = state.role != null && !state.pending && !state.hasReview
-    val enabled = !state.busy && identityReady && secret.isNotEmpty()
+    val enabled = !state.busy && secret.isNotEmpty()
+    val offerQuick = quickAvailable && !state.quickEnabled
     fun submit(action: (String, String) -> Unit) {
         val input = secret
         secret = ""
+        enableQuick(offerQuick && quick)
         action(input, if (recovery) "recovery" else "password")
     }
-    EntrySecret(secret, { secret = it }, if (recovery) "保险库恢复密钥 ABR1" else "保险库密码（可离线解锁）", !state.busy)
-    Button({ submit(if (cached) unlock else download) }, Modifier.fillMaxWidth().heightIn(min = 50.dp),
-        enabled = enabled && (cached || allowDownload)) { Text(if (cached) "离线解锁" else "下载并解锁") }
-    if (state.quickEnabled) OutlinedButton(quickUnlock, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("系统解锁本机保险库") }
-    if (cached && state.role != null) OutlinedButton({ submit(download) }, Modifier.fillMaxWidth(),
-        enabled = enabled && allowDownload) { Text("下载并解锁") }
-    TextButton({ recovery = !recovery; secret = "" }, enabled = !state.busy) {
-        AuthGlyph(AppGlyph.Key, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(if (recovery) "改用保险库密码" else "使用保险库恢复密钥 ABR1")
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val prompt by rememberUpdatedState(quickUnlock)
+    LaunchedEffect(state.quickEnabled) { if (state.quickEnabled) { lifecycle.withResumed { }; prompt() } }
+    if (state.quickEnabled) {
+        Button(quickUnlock, Modifier.fillMaxWidth().heightIn(min = 54.dp), enabled = !state.busy) {
+            AuthGlyph(AppGlyph.Shield, Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("使用指纹或锁屏解锁")
+        }
+        Text("或输入主密码", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-@Composable
-private fun RegistrationControls(state: ScreenState, hasTarget: Boolean, identityReady: Boolean, chooseTarget: () -> Unit,
-                                prepare: (String) -> Unit, register: (String, String, Boolean) -> Unit) {
-    val ready = state.registrationMaterialId != null && state.recovery.isNotEmpty()
-    var password by remember(ready) { mutableStateOf("") }
-    var repeat by remember(ready) { mutableStateOf("") }
-    var invite by remember(ready) { mutableStateOf("") }
-    var saved by remember(state.registrationMaterialId) { mutableStateOf(false) }
-    var revealKit by remember(state.registrationMaterialId) { mutableStateOf(false) }
-    CloseOnBackground { password = ""; repeat = ""; invite = ""; saved = false; revealKit = false }
-    if (!ready) {
-        Text("恢复材料包是明文文件，请保存到手机以外的安全位置。恢复保险库还需要另存加密备份。", style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(chooseTarget, Modifier.fillMaxWidth(), enabled = !state.busy) {
-            AuthGlyph(if (hasTarget) AppGlyph.Check else AppGlyph.Folder, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (hasTarget) "已选择保存位置 · 更改" else "选择恢复材料包保存位置")
-        }
-        EntrySecret(password, { password = it }, "保险库密码（可离线解锁）", !state.busy, byteRange = 8..1024)
-        EntrySecret(repeat, { repeat = it }, "再次输入保险库密码", !state.busy, mismatch = repeat.isNotEmpty() && repeat != password)
-        Button({
-            val input = password
-            password = ""; repeat = ""
-            prepare(input)
-        }, Modifier.fillMaxWidth(), enabled = !state.busy && hasTarget && identityReady &&
-            password.toByteArray(Charsets.UTF_8).size in 8..1024 && password == repeat) { Text("生成保险库与恢复材料") }
-    } else {
-        AuthCheckRow(saved, { saved = it }, "已离线保存当前全部恢复材料", Modifier.testTag("registration-saved"), enabled = !state.busy)
-        TextButton({ revealKit = !revealKit }) { Text(if (revealKit) "收起恢复材料" else "核对恢复材料") }
-        if (revealKit) AuthSection("恢复材料") {
-            state.recovery.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-        EntrySecret(password, { password = it }, "登录密码", !state.busy, byteRange = 8..256)
-        EntrySecret(repeat, { repeat = it }, "再次输入登录密码", !state.busy, mismatch = repeat.isNotEmpty() && repeat != password)
-        EntrySecret(invite, { invite = it }, "注册邀请码", !state.busy)
-        Button({
-            val input = password; val code = invite
-            password = ""; repeat = ""; invite = ""
-            register(input, code, saved)
-        }, Modifier.fillMaxWidth(), enabled = !state.busy && saved && password.toByteArray(Charsets.UTF_8).size in 8..256 &&
-            password == repeat && invite.isNotBlank()) { Text("确认注册") }
+    EntrySecret(secret, { secret = it }, if (recovery) "紧急恢复码" else "主密码", !state.busy)
+    val action: @Composable RowScope.() -> Unit = { Text(if (cached) "解锁" else "取回并解锁") }
+    val modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+    if (state.quickEnabled) FilledTonalButton({ submit(if (cached) unlock else download) }, modifier, enabled = enabled && (cached || allowDownload), content = action)
+    else Button({ submit(if (cached) unlock else download) }, modifier, enabled = enabled && (cached || allowDownload), content = action)
+    if (offerQuick) AuthCheckRow(quick, { quick = it }, "以后用指纹或锁屏解锁", enabled = !state.busy)
+    if (cached && allowDownload && secret.isNotEmpty()) TextButton({ submit(download) }, enabled = enabled) { Text("从云端重新取回并解锁") }
+    TextButton({ recovery = !recovery; secret = "" }, enabled = !state.busy) {
+        Text(if (recovery) "改用主密码" else "忘记主密码？使用紧急恢复码")
     }
 }
 
@@ -330,8 +220,8 @@ private fun EntrySecret(input: String, change: (String) -> Unit, label: String, 
             }
         },
         isError = mismatch || lengthError, supportingText = when {
-            mismatch -> {{ Text("两次输入的密码不同") }}
-            byteRange != null -> {{ Text("密码长度为 ${byteRange.first}–${byteRange.last} 字节") }}
+            mismatch -> {{ Text("两次输入的不一致") }}
+            byteRange != null -> {{ Text("至少 ${byteRange.first} 个字符，建议用一句只有你知道的话") }}
             else -> null
         },
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -339,13 +229,70 @@ private fun EntrySecret(input: String, change: (String) -> Unit, label: String, 
 }
 
 @Composable
-private fun EntrySessionMenu(enabled: Boolean, refresh: () -> Unit, logout: () -> Unit) {
+private fun EntryMore(state: ScreenState, enabled: Boolean, openSettings: () -> Unit, openHistory: () -> Unit,
+                      openFiles: () -> Unit, switchAccount: () -> Unit, logout: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton({ expanded = true }, enabled = enabled) { Text("登录会话") }
+        TextButton({ expanded = true }, enabled = enabled) {
+            Text("更多选项", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        }
         DropdownMenu(expanded, { expanded = false }) {
-            DropdownMenuItem(text = { Text("刷新登录") }, onClick = { expanded = false; refresh() })
-            DropdownMenuItem(text = { Text("退出登录") }, onClick = { expanded = false; logout() })
+            DropdownMenuItem(text = { Text("设置") }, leadingIcon = { AuthGlyph(AppGlyph.Settings) }, onClick = { expanded = false; openSettings() })
+            DropdownMenuItem(text = { Text("备份文件") }, leadingIcon = { AuthGlyph(AppGlyph.Folder) }, onClick = { expanded = false; openFiles() })
+            if (state.role == "manager") DropdownMenuItem(text = { Text("冲突与历史") }, leadingIcon = { AuthGlyph(AppGlyph.History) },
+                onClick = { expanded = false; openHistory() })
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("换一个 Google 账号") }, leadingIcon = { AuthGlyph(AppGlyph.User) }, onClick = { expanded = false; switchAccount() })
+            if (state.role != null) DropdownMenuItem(text = { Text("退出登录") }, onClick = { expanded = false; logout() })
+        }
+    }
+}
+
+@Composable
+private fun ServerDialog(origin: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    var address by remember { mutableStateOf(origin) }
+    val service = address.trim().trimEnd('/')
+    val valid = remember(service) { runCatching { ApiClient(service) }.isSuccess }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("服务器设置") },
+        text = {
+            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true, shape = MaterialTheme.shapes.medium,
+                label = { Text("服务地址") }, placeholder = { Text("https://authbox.example.com") },
+                isError = address.isNotBlank() && !valid,
+                supportingText = { Text("一般不需要修改。只有连接自己部署的服务时才填写。") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done))
+        },
+        confirmButton = { TextButton({ save(service) }, enabled = valid) { Text("保存") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } })
+}
+
+@Composable
+internal fun EmergencyCodeScreen(code: String, copy: () -> Unit, done: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    BackHandler(onBack = done)
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Spacer(Modifier.height(28.dp))
+            Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+                Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) { AuthGlyph(AppGlyph.Shield, Modifier.size(36.dp)) }
+            }
+            Text("保存紧急恢复码", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text("忘记主密码时，用它解开你的验证码。请抄在纸上或存到手机以外的地方。它只显示这一次，之后可以在设置里重新生成。",
+                style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surfaceContainerLowest) {
+                SelectionContainer {
+                    Text(code, Modifier.padding(20.dp).testTag("emergency-code"), fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.titleMedium, lineHeight = 28.sp)
+                }
+            }
+            OutlinedButton(copy, Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                AuthGlyph(AppGlyph.Copy, Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("复制")
+            }
+            Button(done, Modifier.fillMaxWidth().heightIn(min = 54.dp)) { Text("我已保存，开始使用") }
+            TextButton(done) { Text("稍后再说") }
         }
     }
 }

@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
                 }
                 if (registered) item {
                     AuthSection("同步账号已创建") {
-                        Text("新保险库已保存为版本 1。用新保险库密码下载并解锁后，请另存一份加密备份。")
+                        Text("新保险库已保存为版本 1。用新主密码下载并解锁后，请另存一份加密备份。")
                         Button(openAccount, Modifier.fillMaxWidth()) { Text("返回新账号并解锁") }
                     }
                 } else if (!ready) {
@@ -69,12 +69,12 @@ import androidx.compose.ui.unit.dp
                         OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("新平台账号") }, singleLine = true, enabled = !state.busy)
                     } }
                     item { AuthSection("打开源副本") {
-                        AuthCheckRow(recovery, { recovery = it; sourceSecret = "" }, "源副本使用 ABR1", Modifier.testTag("source-recovery"), enabled = !state.busy)
-                        RegistrationSecret(sourceSecret, { sourceSecret = it }, "源副本密码或恢复密钥", !state.busy)
+                        AuthCheckRow(recovery, { recovery = it; sourceSecret = "" }, "源副本使用紧急恢复码", Modifier.testTag("source-recovery"), enabled = !state.busy)
+                        RegistrationSecret(sourceSecret, { sourceSecret = it }, "源副本密码或紧急恢复码", !state.busy)
                     } }
-                    item { AuthSection("设置新保险库密码") {
-                        RegistrationSecret(password, { password = it }, "新同步保险库密码", !state.busy)
-                        RegistrationSecret(repeated, { repeated = it }, "再次输入新同步保险库密码", !state.busy)
+                    item { AuthSection("设置新主密码") {
+                        RegistrationSecret(password, { password = it }, "新同步主密码", !state.busy)
+                        RegistrationSecret(repeated, { repeated = it }, "再次输入新同步主密码", !state.busy)
                         AuthCheckRow(confirmed, { confirmed = it }, "确认创建独立副本，原账号和离线副本保持独立", Modifier.testTag("copy-confirm"), enabled = !state.busy)
                         Button({
                             val secret = sourceSecret
@@ -87,7 +87,7 @@ import androidx.compose.ui.unit.dp
                 } else {
                     item { AuthSection("核对恢复材料") {
                         Text("新保险库 · ${info?.entities ?: 0} 个实体")
-                        Text("ABAC1 恢复平台访问，ABR1 解密对应备份。请妥善保管这两种材料。", style = MaterialTheme.typography.bodyMedium)
+                        Text("ABAC1 恢复平台访问，紧急恢复码 解密对应备份。请妥善保管这两种材料。", style = MaterialTheme.typography.bodyMedium)
                         TextButton({ showKit = !showKit }) { Text(if (showKit) "收起恢复材料" else "查看恢复材料") }
                         if (showKit) state.recovery.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         AuthCheckRow(saved, { saved = it }, "已核对并在手机以外保存完整新恢复包", Modifier.testTag("kit-saved"), enabled = !state.busy)

@@ -17,6 +17,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +49,7 @@ internal enum class ImportPanel { Methods, Preview }
     onReview: (() -> Unit)? = null, onInteraction: ((Boolean) -> Unit)? = null,
     importContent: (@Composable (ImportPanel?, () -> Unit, () -> Unit) -> Unit)? = null) {
     var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<String?>(null) }
     var tag by remember { mutableStateOf<String?>(null) }
     var favorites by remember { mutableStateOf(false) }
@@ -58,10 +62,16 @@ internal enum class ImportPanel { Methods, Preview }
     var bulk by remember { mutableStateOf(false) }
     var trashTargets by remember { mutableStateOf(emptySet<String>()) }
     val confirmTrash = trashTargets.isNotEmpty()
+    var purgeTargets by remember { mutableStateOf(emptySet<String>()) }
     var menu by remember { mutableStateOf(false) }
     var syncStatus by remember { mutableStateOf(false) }
     var importPanel by remember { mutableStateOf<ImportPanel?>(null) }
-    val interacting = adding || accountEditor != null || categories || bulk || confirmTrash || selecting || importPanel != null
+    val interacting = adding || accountEditor != null || categories || bulk || confirmTrash || purgeTargets.isNotEmpty() || selecting || importPanel != null
+    LaunchedEffect(state.importPreview.received, state.importPreview.complete) {
+        if (importContent != null && state.importPreview.complete && state.importPreview.rows.isNotEmpty() && importPanel == null) {
+            onInteraction?.invoke(true); importPanel = ImportPanel.Preview
+        }
+    }
     DisposableEffect(interacting) {
         onInteraction?.invoke(interacting)
         onDispose { onInteraction?.invoke(false) }
@@ -107,7 +117,7 @@ internal enum class ImportPanel { Methods, Preview }
     val clearSelection = { selecting = false; selected = emptySet<String>() }
     val switchTrash = {
         trash = !trash
-        group = null; tag = null; query = ""; favorites = false
+        group = null; tag = null; query = ""; searching = false; favorites = false
         clearSelection()
     }
     LaunchedEffect(groups, tags) {
@@ -136,7 +146,7 @@ internal enum class ImportPanel { Methods, Preview }
                         else -> "我的保险库"
                     }, style = MaterialTheme.typography.labelMedium, color = if (attention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onLock) { AuthGlyph(AppGlyph.Lock, description = "锁定") }
+                IconButton({ searching = !searching; if (!searching) query = "" }) { AuthGlyph(AppGlyph.Search, description = if (searching) "关闭搜索" else "搜索") }
                 if (onSettings != null) IconButton(onSettings) { AuthGlyph(AppGlyph.Settings, description = settingsLabel) }
                 Box {
                     IconButton({ menu = true }) { AuthGlyph(AppGlyph.More, description = "保险库菜单") }
@@ -155,11 +165,12 @@ internal enum class ImportPanel { Methods, Preview }
                             onClick = { menu = false; syncStatus = true })
                         if (onReview != null && state.role == "manager") DropdownMenuItem(text = { Text("冲突与历史") },
                             leadingIcon = { AuthGlyph(AppGlyph.History) }, enabled = !state.busy, onClick = { menu = false; onReview() })
+                        DropdownMenuItem(text = { Text("锁定") }, leadingIcon = { AuthGlyph(AppGlyph.Lock) }, onClick = { menu = false; onLock() })
                     }
                 }
             }
             val filters: @Composable () -> Unit = {
-                VaultFilters(query, { query = it }, group, groupNames, { group = it }, tag, tagNames, { tag = it }, favorites, { favorites = !favorites })
+                VaultFilters(searching, query, { query = it }, group, groupNames, { group = it }, tag, tagNames, { tag = it }, favorites, { favorites = !favorites })
             }
             if (!compact) filters()
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -201,7 +212,12 @@ internal enum class ImportPanel { Methods, Preview }
                             if (selecting) {
                                 TextButton(clearSelection) { Text("取消选择") }
                                 FilledTonalButton({ bulk = true }, enabled = editable && selected.isNotEmpty()) { Text("批量管理") }
-                            } else if (trash) TextButton({ switchTrash() }) { Text("返回验证码") }
+                            } else if (trash) {
+                                val trashed = storedAccounts.filter { !it.payload.isNull("deletedAt") }.map { it.id }.toSet()
+                                if (canManage && trashed.isNotEmpty()) TextButton({ onInteraction?.invoke(true); purgeTargets = trashed }, enabled = editable,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("清空回收站") }
+                                TextButton({ switchTrash() }) { Text("返回验证码") }
+                            }
                             else if (showAdd) Button(openAdd, modifier = Modifier.testTag("add-account"), enabled = editable, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                                 AuthGlyph(AppGlyph.Add, Modifier.size(18.dp))
                                 Spacer(Modifier.width(5.dp))
@@ -229,7 +245,8 @@ internal enum class ImportPanel { Methods, Preview }
                             onFavorite = { edit { VaultEditor.bulk(it, setOf(entry.id), favorite = !p.getBoolean("favorite")) } },
                             onMove = { offset -> edit { VaultEditor.move(it, entry.id, offset) } },
                             onTrash = { onInteraction?.invoke(true); trashTargets = setOf(entry.id) },
-                            onRestore = { edit { VaultEditor.bulk(it, setOf(entry.id), trash = false) } })
+                            onRestore = { edit { VaultEditor.bulk(it, setOf(entry.id), trash = false) } },
+                            onPurge = { onInteraction?.invoke(true); purgeTargets = setOf(entry.id) })
                     }
                 }
 
@@ -250,19 +267,26 @@ internal enum class ImportPanel { Methods, Preview }
         if (remove) { bulk = false; trashTargets = selected }
         else { val targets = selected; val restore = trash; edit { VaultEditor.bulk(it, targets, groupId, move, tagsToSet, favorite, if (restore) false else null) }; bulk = false; clearSelection() }
     })
+    if (purgeTargets.isNotEmpty()) AlertDialog(onDismissRequest = { purgeTargets = emptySet() }, title = { Text("永久删除？") },
+        text = { Text("将永久删除回收站中的 ${purgeTargets.size} 个账号，无法从回收站恢复。请确认对应网站已不再使用这些验证码，或已另有登录方式。") },
+        confirmButton = { TextButton({ val targets = purgeTargets; edit { VaultEditor.purge(it, targets) }; purgeTargets = emptySet() }, enabled = editable,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("确认永久删除") } },
+        dismissButton = { TextButton({ purgeTargets = emptySet() }) { Text("取消") } })
     if (confirmTrash) AlertDialog(onDismissRequest = { trashTargets = emptySet() }, title = { Text("移入回收站？") },
         text = { Text("已选 ${trashTargets.size} 个账号，可从回收站恢复。") },
         confirmButton = { TextButton({ val targets = trashTargets; edit { VaultEditor.bulk(it, targets, trash = true) }; clearSelection(); trashTargets = emptySet() }, enabled = editable) { Text("确认移入") } },
         dismissButton = { TextButton({ trashTargets = emptySet() }) { Text("取消") } })
 }
 
-@Composable private fun VaultFilters(query: String, onQuery: (String) -> Unit,
+@Composable private fun VaultFilters(searching: Boolean, query: String, onQuery: (String) -> Unit,
     group: String?, groups: Map<String, String>, onGroup: (String?) -> Unit,
     tag: String?, tags: Map<String, String>, onTag: (String?) -> Unit, favorites: Boolean, onFavorites: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     var tagMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        OutlinedTextField(query, onQuery, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        val focus = remember { FocusRequester() }
+        if (searching) LaunchedEffect(Unit) { focus.requestFocus() }
+        if (searching) OutlinedTextField(query, onQuery, modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
             label = { Text("搜索账号或分组") }, leadingIcon = { AuthGlyph(AppGlyph.Search) },
             trailingIcon = if (query.isEmpty()) null else {
                 { IconButton({ onQuery("") }) { AuthGlyph(AppGlyph.Close, description = "清除搜索") } }
@@ -298,7 +322,7 @@ internal enum class ImportPanel { Methods, Preview }
 
 @Composable private fun VaultCodeCard(entry: VaultEntity, row: AccountRow?, clock: State<Long>, group: String, tags: List<String>, trash: Boolean,
     canManage: Boolean, editable: Boolean, selecting: Boolean, selected: Boolean, onSelect: () -> Unit, onEdit: () -> Unit,
-    onFavorite: () -> Unit, onMove: (Int) -> Unit, onTrash: () -> Unit, onRestore: () -> Unit) {
+    onFavorite: () -> Unit, onMove: (Int) -> Unit, onTrash: () -> Unit, onRestore: () -> Unit, onPurge: () -> Unit) {
     val p = entry.payload
     val context = LocalContext.current
     val name = p.getString("name").ifBlank { p.getString("issuer") }.ifBlank { p.getString("account") }
@@ -308,7 +332,7 @@ internal enum class ImportPanel { Methods, Preview }
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth().testTag("account-" + entry.id), shape = MaterialTheme.shapes.large,
-        color = colors.surfaceContainerLowest, border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant)) {
+        color = colors.surfaceContainerLowest, border = if (selected) BorderStroke(1.5.dp, colors.primary) else null) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             val avatarWidth = if (selecting && canManage) 48.dp else 42.dp
             val menuWidth = if (canManage && !selecting && !trash) 58.dp else 0.dp
@@ -325,7 +349,7 @@ internal enum class ImportPanel { Methods, Preview }
                             1 -> colors.secondaryContainer to colors.onSecondaryContainer
                             else -> colors.tertiaryContainer to colors.onTertiaryContainer
                         }
-                        Surface(shape = MaterialTheme.shapes.medium, color = background, contentColor = foreground) {
+                        Surface(shape = CircleShape, color = background, contentColor = foreground) {
                             Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
                                 Text(issuer.takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }.orEmpty(),
                                     Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -363,7 +387,10 @@ internal enum class ImportPanel { Methods, Preview }
                     AuthGlyph(AppGlyph.Folder, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
                     Text((listOf(group) + tags.map { "#" + it }).joinToString("   "), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (trash && canManage && !selecting) TextButton(onRestore, enabled = editable) { Text("恢复账号") }
+                    if (trash && canManage && !selecting) {
+                        TextButton(onPurge, enabled = editable, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("永久删除") }
+                        TextButton(onRestore, enabled = editable) { Text("恢复账号") }
+                    }
                 }
             }
         }
@@ -400,7 +427,7 @@ internal enum class ImportPanel { Methods, Preview }
                 Row(Modifier.weight(1f).testTag("copy-code-" + row.id).clickable(enabled = current, role = Role.Button,
                     onClickLabel = "复制验证码", onClick = onCopy).heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(displayed, Modifier.weight(1f, fill = false), style = codeStyle.copy(fontSize = typeSize), color = colors.primary)
+                    Text(displayed, Modifier.weight(1f, fill = false), style = codeStyle.copy(fontSize = typeSize), color = colors.onSurface)
                     AuthGlyph(AppGlyph.Copy, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
                 }
                 if (!stacked) Box(Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp)
@@ -454,49 +481,71 @@ internal enum class ImportPanel { Methods, Preview }
     var favorite by remember { mutableStateOf(p?.getBoolean("favorite") ?: false) }
     var confirm by remember(secret, algorithm, digits, period) { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
+    var reveal by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (entry == null) "添加账号" else "编辑账号") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("账号信息", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            OutlinedTextField(issuer, { issuer = it }, Modifier.fillMaxWidth(), label = { Text("平台") }, singleLine = true)
-            OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text("验证账号") }, singleLine = true)
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("自定义名称") }, singleLine = true)
-            OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Base32 密钥") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation())
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            Text("整理账号", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Choice("所属分组", listOf(null to "未分组") + groups.map { it.id to it.payload.getString("name") }, group, { group = it })
-            if (tags.isNotEmpty()) {
-                Text("标签", style = MaterialTheme.typography.labelMedium)
-                tags.forEach { tag ->
-                    AuthCheckRow(tag.id in selectedTags, { checked -> selectedTags = if (checked) selectedTags + tag.id else selectedTags - tag.id }, tag.payload.getString("name"))
+    val save = {
+        try {
+            val next = VaultEditor.account(issuer, name, account, secret, algorithm, digits.toInt(), period.toInt(), group,
+                selectedTags.sorted(), favorite, notes, p?.getLong("order") ?: 0)
+            val probe = (groups + tags).map { it.copy(payload = it.payload.copy()) }.toMutableList()
+            VaultEditor.saveAccount(probe, null, next)
+            VaultCrypto.validateEntities(probe)
+            require(entry == null || confirm || listOf("secret", "algorithm", "digits", "period").none { p!!.get(it) != next.get(it) })
+            onSave(entry?.id, next, confirm)
+        } catch (_: Exception) { error = "请检查名称、密钥、位数、周期及密钥变更确认" }
+    }
+    AuthFullScreenDialog(onDismiss) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    AuthPageHeader(if (entry == null) "添加账号" else "编辑账号", "取消", onDismiss)
+                }
+                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    AuthSection("账号信息") {
+                        OutlinedTextField(issuer, { issuer = it }, Modifier.fillMaxWidth(), label = { Text("平台") }, singleLine = true)
+                        OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text("验证账号") }, singleLine = true)
+                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("自定义名称") }, singleLine = true)
+                        OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), label = { Text("Base32 密钥") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = { IconButton({ reveal = !reveal }) {
+                                AuthGlyph(AppGlyph.Eye, Modifier.size(20.dp), description = if (reveal) "隐藏密钥" else "显示密钥",
+                                    tint = if (reveal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            } })
+                        Text("密钥由平台在开启两步验证时提供，一般是一串字母和数字。", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AuthSection("整理账号") {
+                        Choice("所属分组", listOf(null to "未分组") + groups.map { it.id to it.payload.getString("name") }, group, { group = it })
+                        if (tags.isNotEmpty()) {
+                            Text("标签", style = MaterialTheme.typography.labelMedium)
+                            tags.forEach { tag ->
+                                AuthCheckRow(tag.id in selectedTags, { checked -> selectedTags = if (checked) selectedTags + tag.id else selectedTags - tag.id }, tag.payload.getString("name"))
+                            }
+                        }
+                        AuthCheckRow(favorite, { favorite = it }, "收藏此账号")
+                        OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注") })
+                    }
+                    AuthSection("高级") {
+                        TextButton({ advanced = !advanced }) { Text(if (advanced) "收起验证码参数" else "验证码参数 · " + algorithm + " · " + digits + " 位 · " + period + " 秒") }
+                        if (advanced) {
+                            Choice("算法", listOf("SHA1", "SHA256", "SHA512").map { it to it }, algorithm, { algorithm = requireNotNull(it) })
+                            OutlinedTextField(digits, { digits = it }, Modifier.fillMaxWidth(), label = { Text("位数（6 或 8）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                            OutlinedTextField(period, { period = it }, Modifier.fillMaxWidth(), label = { Text("周期（秒）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        }
+                        if (p != null && (secret != p.getString("secret") || algorithm != p.getString("algorithm") || digits != p.getInt("digits").toString() || period != p.getInt("period").toString())) {
+                            AuthCheckRow(confirm, { confirm = it }, "确认更换密钥或算法参数")
+                        }
+                    }
+                }
+                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Button(save, Modifier.fillMaxWidth()) { Text("保存到本机") }
                 }
             }
-            AuthCheckRow(favorite, { favorite = it }, "收藏此账号")
-            OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), label = { Text("备注") })
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            TextButton({ advanced = !advanced }) { Text(if (advanced) "收起验证码参数" else "验证码参数 · " + algorithm + " · " + digits + " 位 · " + period + " 秒") }
-            if (advanced) {
-                Choice("算法", listOf("SHA1", "SHA256", "SHA512").map { it to it }, algorithm, { algorithm = requireNotNull(it) })
-                OutlinedTextField(digits, { digits = it }, Modifier.fillMaxWidth(), label = { Text("位数（6 或 8）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                OutlinedTextField(period, { period = it }, Modifier.fillMaxWidth(), label = { Text("周期（秒）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            }
-            if (p != null && (secret != p.getString("secret") || algorithm != p.getString("algorithm") || digits != p.getInt("digits").toString() || period != p.getInt("period").toString())) {
-                AuthCheckRow(confirm, { confirm = it }, "确认更换密钥或算法参数")
-            }
-            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-        } },
-        confirmButton = { TextButton({
-            try {
-                val next = VaultEditor.account(issuer, name, account, secret, algorithm, digits.toInt(), period.toInt(), group,
-                    selectedTags.sorted(), favorite, notes, p?.getLong("order") ?: 0)
-                val probe = (groups + tags).map { it.copy(payload = it.payload.copy()) }.toMutableList()
-                VaultEditor.saveAccount(probe, null, next)
-                VaultCrypto.validateEntities(probe)
-                require(entry == null || confirm || listOf("secret", "algorithm", "digits", "period").none { p!!.get(it) != next.get(it) })
-                onSave(entry?.id, next, confirm)
-            } catch (_: Exception) { error = "请检查名称、密钥、位数、周期及密钥变更确认" }
-        }) { Text("保存到本机") } }, dismissButton = { TextButton(onDismiss) { Text("取消") } })
+        }
+    }
 }
 
 @Composable private fun CategoryDialog(groups: List<VaultEntity>, tags: List<VaultEntity>, edit: ((MutableList<VaultEntity>) -> Unit) -> Unit, dismiss: () -> Unit) {

@@ -14,14 +14,14 @@ import java.util.UUID
 internal class ProtectionSettings(context: Context) {
     private val preferences = context.getSharedPreferences("protection", 0)
     var backgroundSeconds: Int
-        get() = preferences.getInt("background", 0).takeIf { it in listOf(0, 15, 30, 60) } ?: 0
-        set(value) { require(value in listOf(0, 15, 30, 60)); preferences.edit().putInt("background", value).apply() }
+        get() = preferences.getInt("background", 0).takeIf { it in listOf(-1, 0, 15, 30, 60) } ?: 0
+        set(value) { require(value in listOf(-1, 0, 15, 30, 60)); preferences.edit().putInt("background", value).apply() }
     var idleSeconds: Int
-        get() = preferences.getInt("idle", 300).takeIf { it in listOf(60, 300, 900) } ?: 300
-        set(value) { require(value in listOf(60, 300, 900)); preferences.edit().putInt("idle", value).apply() }
+        get() = preferences.getInt("idle", 300).takeIf { it in listOf(-1, 60, 300, 900) } ?: 300
+        set(value) { require(value in listOf(-1, 60, 300, 900)); preferences.edit().putInt("idle", value).apply() }
     var clipboardSeconds: Int
-        get() = preferences.getInt("clipboard", 30).takeIf { it in listOf(15, 30, 60) } ?: 30
-        set(value) { require(value in listOf(15, 30, 60)); preferences.edit().putInt("clipboard", value).apply() }
+        get() = preferences.getInt("clipboard", 30).takeIf { it in listOf(-1, 15, 30, 60) } ?: 30
+        set(value) { require(value in listOf(-1, 15, 30, 60)); preferences.edit().putInt("clipboard", value).apply() }
 }
 
 internal class SensitiveClipboard(context: Context, preferenceName: String = "clipboard", private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -34,13 +34,13 @@ internal class SensitiveClipboard(context: Context, preferenceName: String = "cl
     private val clear = Runnable { clearIfDue() }
     fun focus(value: Boolean) { focused = value; if (value) clearIfDue() }
     fun copy(code: String) {
-        require(code.matches(Regex("[0-9]{6}|[0-9]{8}")))
         val id = UUID.randomUUID().toString()
         val clip = ClipData.newPlainText("AuthBox code", code)
         clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true); putString("com.authbox.clip.id", id) }
         manager.setPrimaryClip(clip)
         val written = manager.primaryClip ?: return
         if (written.description.extras?.getString("com.authbox.clip.id") != id) return
+        if (settings.clipboardSeconds < 0) { forget(); return }
         preferences.edit().putString("id", id).putLong("timestamp", written.description.timestamp)
             .putLong("deadline", elapsed() + settings.clipboardSeconds * 1000L).putInt("boot", boot).apply()
         handler.removeCallbacks(clear)

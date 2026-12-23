@@ -60,10 +60,15 @@ internal class UiFixture(private val compose: ComposeTestRule, withVault: Boolea
 
     fun unlock() {
         compose.waitUntil(15000) { resumed() && !state().busy && state().deviceId != null }
-        compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput(input.getString("password"))
-        compose.onNodeWithText("离线解锁").performScrollTo().performClick()
+        compose.onNodeWithText("主密码").performScrollTo().performTextInput(input.getString("password"))
+        compose.onNodeWithText("解锁").performScrollTo().performClick()
         try { compose.waitUntil(15000) { compose.onAllNodesWithTag("accounts").fetchSemanticsNodes().isNotEmpty() } }
         catch (error: Exception) { throw AssertionError("Unlock readiness: busy=${state().busy}, unlocked=${state().unlocked}, resumed=${resumed()}", error) }
+    }
+    fun openFiles() {
+        waitText("更多选项")
+        compose.onNodeWithText("更多选项").performScrollTo().performClick()
+        compose.onNodeWithText("备份文件").performClick()
     }
     fun waitText(text: String) = compose.waitUntil(10000) { compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     fun state(): ScreenState {

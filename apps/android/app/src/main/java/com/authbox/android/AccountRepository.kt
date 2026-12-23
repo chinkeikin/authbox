@@ -12,7 +12,7 @@ import javax.net.ssl.HttpsURLConnection
 
 class ApiFailure(val status: Int, val code: String) : Exception("服务请求失败（$status / $code）")
 class SyncConflict : Exception("云端已有新版本；本地待上传内容已保留，请处理冲突")
-class SyncUnlockRequired : Exception("云端主密钥已变化，请使用新密码或恢复密钥下载解锁；本地副本已保留")
+class SyncUnlockRequired : Exception("云端主密钥已变化，请使用新密码或紧急恢复码下载解锁；本地副本已保留")
 enum class SyncResult { CURRENT, PULLED, UPLOADED }
 
 open class ApiClient(val origin: String, private val headers: Map<String, String> = emptyMap()) {
@@ -195,8 +195,8 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         save(state.copy().apply { remove("recoveryDeviceId") })
     }
 
-    @Synchronized internal fun startGoogleLogin(): GoogleAuthorization = GoogleAuthorization.read(api.origin,
-        api.request("/v1/auth/google/start", obj("deviceName" to "AuthBox Android", "publicKey" to box.publicKey())))
+    @Synchronized internal fun startGoogleLogin(): GoogleAuthorization = api.startGoogleLogin()
+    @Synchronized internal fun knownDevice(): Boolean = state.has("auth") || state.has("backup")
 
     @Synchronized internal fun finishGoogleLogin(flow: GoogleAuthorization, existing: Boolean): Boolean {
         val identity = state.optString("recoveryDeviceId").ifEmpty { deviceId() }
@@ -205,24 +205,25 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
             val context = obj("username" to username, "deviceId" to identity, "flowId" to flow.flowId)
             val proof = publicProof("auth.google-device-login", context, deviceId = identity)
             payload.put("username", username).put("deviceId", identity).put("proof", proof)
-        }
+        } else payload.put("publicKey", box.publicKey())
         val encoded = api.request("/v1/auth/google/complete", payload)
         val result = JSONObject(encoded)
         if (result.optString("status") == "pending") return false
         val role = text(result.getJSONObject("device"), "role")
         val user = text(result.getJSONObject("user"), "username")
-        if (user != username || (!existing && role != "reader")) {
+        if (user != username || (!existing && role != "manager")) {
             val access = text(result.getJSONObject("session"), "accessToken")
             runCatching { api.request("/v1/auth/logout", obj(), access) }
-            error("所选 Google 账号与平台账号不匹配，请核对后重试")
+            error("所选 Google 账号与本机账号不匹配，请重试")
         }
-        if (existing) require(text(result.getJSONObject("device"), "id") == identity) { "Google 登录返回的设备身份不匹配" }
+        val device = text(result.getJSONObject("device"), "id")
+        if (existing) require(device == identity) { "Google 登录返回的设备身份不匹配" }
         state.optJSONObject("auth")?.let { prior ->
             require(text(prior.getJSONObject("user"), "id") == text(result.getJSONObject("user"), "id")) { "平台账号身份已变化" }
         }
         lock()
-        acceptAuth(encoded, identity)
-        save(state.copy().apply { remove("recoveryDeviceId"); remove("refreshUncertain") })
+        acceptAuth(encoded, if (existing) identity else device)
+        save(state.copy().apply { remove("recoveryDeviceId"); remove("refreshUncertain"); remove("registration"); remove("registrationSubmitted") })
         return true
     }
 
@@ -323,6 +324,21 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         val response = try { api.request("/v1/auth/register", context.put("password", password).put("invite", invite).put("proof", proof)) }
         catch (error: ApiFailure) {
             if (error.status in setOf(400, 401, 403, 429)) save(state.copy().apply { remove("registrationSubmitted") })
+            throw error
+        }
+        acceptAuth(response)
+        save(state.copy().put("backup", registration.getString("backup")).apply { remove("registration"); remove("registrationSubmitted") })
+    }
+
+    @Synchronized internal fun registerGoogle(flow: GoogleAuthorization) {
+        val registration = state.getJSONObject("registration")
+        val device = obj("id" to state.getString("identityId"), "name" to "AuthBox Android", "publicKey" to box.publicKey())
+        val body = flow.payload().put("username", username).put("device", device)
+            .put("recoveryHashes", registration.getJSONArray("recoveryHashes")).put("backup", registration.getString("backup"))
+        save(state.copy().put("registrationSubmitted", true))
+        val response = try { api.request("/v1/auth/google/register", body) }
+        catch (error: ApiFailure) {
+            if (error.status in setOf(400, 401, 403, 409, 429)) save(state.copy().apply { remove("registrationSubmitted") })
             throw error
         }
         acceptAuth(response)
@@ -494,7 +510,7 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         require(role() == "manager") { "当前设备没有管理权限" }
         require(!hasPending()) { "已有上传请求待确认，请先同步或处理冲突" }
         require(!hasReview()) { "请先确认或取消当前比较" }
-        require(purpose != "recovery" || saved) { "请先离线保存新保险库恢复密钥" }
+        require(purpose != "recovery" || saved) { "请先离线保存新紧急恢复码" }
         val vault = requireNotNull(unlocked) { "请先解锁保险库" }
         val encoded = VaultCrypto.rewrap(vault, secret, purpose, requireNotNull(revision()) + 1)
         require(encoded.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "保险库超过在线同步大小限制" }
@@ -536,7 +552,7 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         val rotation = state.getJSONObject("rotation").copy()
         val payload = rotation.getJSONObject("payload")
         require(payload.getString("operationId") == id) { "轮换候选已变化，请重新核对" }
-        require(rotation.getBoolean("submitted") || saved) { "请先离线保存新的保险库恢复密钥" }
+        require(rotation.getBoolean("submitted") || saved) { "请先离线保存新的紧急恢复码" }
         val token = managerAccess()
         val proof = managementProof("vault.rotate", payload, token)
         save(state.copy().put("rotation", rotation.put("submitted", true)))
@@ -555,9 +571,9 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
                 save(next.put("rotation", rotation.put("submitted", false)))
                 throw SyncConflict()
             }
-            throw IllegalStateException("主密钥轮换结果未确认，请保留新旧密码和恢复密钥，并重试确认轮换", error)
+            throw IllegalStateException("主密钥轮换结果未确认，请保留新旧密码和紧急恢复码，并重试确认轮换", error)
         } catch (error: Exception) {
-            throw IllegalStateException("主密钥轮换结果未确认，请保留新旧密码和恢复密钥，并重试确认轮换", error)
+            throw IllegalStateException("主密钥轮换结果未确认，请保留新旧密码和紧急恢复码，并重试确认轮换", error)
         }
     }
 
@@ -762,7 +778,7 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
             if (historyRevision != null) require(header.getLong("revision") == historyRevision)
             source = if (historyRevision == null) VaultCrypto.authenticate(header, requireNotNull(unlocked).vmk)
             else try { VaultCrypto.authenticate(header, remote.vmk) } catch (_: javax.crypto.AEADBadTagException) {
-                require(!oldSecret.isNullOrEmpty()) { "历史使用旧主密钥，请输入对应的旧密码或恢复密钥" }
+                require(!oldSecret.isNullOrEmpty()) { "历史使用旧主密钥，请输入对应的旧密码或紧急恢复码" }
                 VaultCrypto.restore(encoded, oldSecret, oldPurpose)
             }
             require(source.entities.all { entity -> remote.entities.none { it.id == entity.id && it.type != entity.type } }) { "同一条目类型发生变化，不能直接覆盖" }

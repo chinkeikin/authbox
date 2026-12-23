@@ -90,8 +90,8 @@ private fun reviewTime(millis: Long): String = java.text.DateFormat
                                     Text("${if (view.kind == "history") "历史" else "本地"} v${view.sourceRevision} · ${view.sourceCount} 项　/　云端 v${view.remoteRevision} · ${view.remoteCount} 项",
                                         style = MaterialTheme.typography.bodyMedium)
                                     SecurityBody("按整份保险库选择。确认前会检查云端版本，并将比较所用的内容加密保存在本机。")
-                                    SecurityBody(if (view.wrapsChanged) "两份内容的密钥封装不同。恢复后沿用最新云端密码和恢复密钥，本地尚未同步的封装变更需重新设置。"
-                                        else "恢复后沿用最新云端密码和恢复密钥。")
+                                    SecurityBody(if (view.wrapsChanged) "两份内容的密钥封装不同。恢复后沿用最新云端密码和紧急恢复码，本地尚未同步的封装变更需重新设置。"
+                                        else "恢复后沿用最新云端密码和紧急恢复码。")
                                     Button({ choice = true }, enabled = enabled) { Text(if (view.kind == "history") "恢复为新版本" else "保留本地业务内容") }
                                     if (view.kind == "conflict") OutlinedButton({ choice = false }, enabled = enabled) { Text("采用最新云端") }
                                     SecurityBody("保留本地或恢复历史后，点「提交已确认内容」才会更新云端。采用云端会立即结束本地待上传请求。")
@@ -122,7 +122,7 @@ private fun reviewTime(millis: Long): String = java.text.DateFormat
                         item {
                             AuthSection("本机加密副本") {
                                 Text(if (state.savedVersions.isEmpty()) "尚无保留副本" else "已保留 ${state.savedVersions.size} 份", style = MaterialTheme.typography.titleLarge)
-                                SecurityBody("最多保存 16 份，共 16 MiB。空间满时暂停保存。导出后，可在「备份与保险库」用原副本的密码或恢复密钥打开。")
+                                SecurityBody("最多保存 16 份，共 16 MiB。空间满时暂停保存。导出后，可在「备份与保险库」用原副本的密码或紧急恢复码打开。")
                             }
                         }
                         items(state.savedVersions, key = { "saved-${it.id}" }) { item ->
@@ -167,12 +167,12 @@ private fun reviewTime(millis: Long): String = java.text.DateFormat
     CloseOnBackground { secret = ""; old = ""; close() }
     AlertDialog(onDismissRequest = close, title = { Text(if (revision == null) "读取冲突双方" else "读取历史 $revision") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("输入最新云端保险库的密码或 ABR1，本机候选已由当前解锁认证。")
-            AuthCheckRow(recovery, { recovery = it; secret = "" }, "云端使用 ABR1")
-            ReviewSecret(secret, { secret = it }, "最新云端密码或恢复密钥")
+            Text("输入最新云端保险库的密码或紧急恢复码，本机候选已由当前解锁认证。")
+            AuthCheckRow(recovery, { recovery = it; secret = "" }, "云端使用紧急恢复码")
+            ReviewSecret(secret, { secret = it }, "最新云端密码或紧急恢复码")
             if (revision != null) {
-                Text("同一主密钥的历史可直接认证；如果历史使用旧主密钥，补充旧密码或 ABR1。留空时认证失败会保留当前内容。")
-                AuthCheckRow(oldRecovery, { oldRecovery = it; old = "" }, "旧历史使用 ABR1")
+                Text("同一主密钥的历史可直接认证；如果历史使用旧主密钥，补充旧密码或紧急恢复码。留空时认证失败会保留当前内容。")
+                AuthCheckRow(oldRecovery, { oldRecovery = it; old = "" }, "旧历史使用紧急恢复码")
                 ReviewSecret(old, { old = it }, "旧历史凭据（可选）")
             }
         }

@@ -55,10 +55,10 @@ class ScreenTest {
             instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             waitStage(Stage.RESUMED)
             instrumentation.runOnMainSync { assertTrue(current.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
-            compose.onNodeWithText("AuthBox").assertIsDisplayed()
-            compose.waitUntil(15000) { compose.onAllNodesWithText("离线解锁").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput(fixture.getString("password"))
-            compose.onNodeWithText("离线解锁").performScrollTo().performClick()
+            compose.waitUntil(15000) { compose.onAllNodesWithText("解锁").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("欢迎回来").assertIsDisplayed()
+            compose.onNodeWithText("主密码").performScrollTo().performTextInput(fixture.getString("password"))
+            compose.onNodeWithText("解锁").performScrollTo().performClick()
             compose.waitUntil(15000) { compose.onAllNodesWithText("fixture@example.invalid").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("fixture@example.invalid"))
             compose.onNodeWithText("fixture@example.invalid").assertIsDisplayed()
@@ -71,6 +71,7 @@ class ScreenTest {
             groups.performScrollToNode(hasText("工作"))
             compose.onNode(hasText("工作") and hasAnyAncestor(hasTestTag("group-filters"))).performClick()
             compose.onNodeWithText("fixture@example.invalid").assertIsDisplayed()
+            compose.onNodeWithContentDescription("搜索").performClick()
             compose.onNodeWithText("搜索账号或分组").performTextInput("不存在的账号")
             compose.onNodeWithText("fixture@example.invalid").assertDoesNotExist()
             compose.onNodeWithText("搜索账号或分组").performTextClearance()

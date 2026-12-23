@@ -212,7 +212,7 @@ object VaultCrypto {
             try { crypt(oldKey, oldWrap, true).fill(0); true }
             catch (_: javax.crypto.AEADBadTagException) { false }
         } finally { oldKey.fill(0) }
-        require(!unchanged) { "轮换必须设置与当前不同的保险库密码" }
+        require(!unchanged) { "轮换必须设置与当前不同的主密码" }
         val generation = number(vault.snapshot, "keyGeneration") + 1
         val revision = number(vault.snapshot, "revision") + 1
         val id = vault.snapshot.getString("vaultId")

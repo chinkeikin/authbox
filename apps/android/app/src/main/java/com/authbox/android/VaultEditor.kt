@@ -78,6 +78,13 @@ object VaultEditor {
         }
     }
 
+    fun purge(entities: MutableList<VaultEntity>, ids: Set<String>) {
+        require(ids.isNotEmpty())
+        val targets = entities.filter { it.id in ids && it.type == "account" && !it.payload.isNull("deletedAt") }
+        require(targets.size == ids.size) { "只能永久删除回收站中的账号" }
+        entities.removeAll(targets)
+    }
+
     fun move(entities: MutableList<VaultEntity>, id: String, offset: Int) {
         require(offset == -1 || offset == 1)
         val entry = entities.single { it.id == id }

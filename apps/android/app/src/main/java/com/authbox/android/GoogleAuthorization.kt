@@ -41,4 +41,15 @@ internal class GoogleAuthorization(
 
 internal data class GoogleBinding(val enabled: Boolean, val email: String?)
 
+internal data class GoogleIdentity(val email: String, val username: String?, val allowed: Boolean)
+
 internal fun ApiClient.googleEnabled() = JSONObject(request("/v1/auth/google/status")).getBoolean("enabled")
+
+internal fun ApiClient.startGoogleLogin() = GoogleAuthorization.read(origin,
+    request("/v1/auth/google/start", obj("deviceName" to "AuthBox Android", "publicKey" to null)))
+
+internal fun ApiClient.identifyGoogle(flow: GoogleAuthorization): GoogleIdentity? {
+    val result = JSONObject(request("/v1/auth/google/identify", flow.payload()))
+    if (result.optString("status") == "pending") return null
+    return GoogleIdentity(text(result, "email"), if (result.isNull("username")) null else text(result, "username"), result.getBoolean("allowed"))
+}

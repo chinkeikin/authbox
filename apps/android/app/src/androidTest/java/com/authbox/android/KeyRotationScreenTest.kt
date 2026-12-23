@@ -27,13 +27,13 @@ class KeyRotationScreenTest {
     }
     private fun prepare(fixture: UiFixture) {
         compose.onNodeWithText("轮换主密钥").performClick()
-        compose.onNodeWithText("生成轮换候选").assertIsNotEnabled()
-        compose.onNodeWithText("当前保险库密码").performScrollTo().performTextInput(fixture.input.getString("password"))
-        compose.onNodeWithText("轮换后的保险库密码").performScrollTo().performTextInput("UI new rotation password")
+        compose.onNodeWithText("生成新恢复码").assertIsNotEnabled()
+        compose.onNodeWithText("当前主密码").performScrollTo().performTextInput(fixture.input.getString("password"))
+        compose.onNodeWithText("轮换后的主密码").performScrollTo().performTextInput("UI new rotation password")
         compose.onNodeWithText("再次输入轮换后的密码").performScrollTo().performTextInput("mismatch")
-        compose.onNodeWithText("生成轮换候选").assertIsNotEnabled()
+        compose.onNodeWithText("生成新恢复码").assertIsNotEnabled()
         compose.onNodeWithText("再次输入轮换后的密码").performTextReplacement("UI new rotation password")
-        compose.onNodeWithText("生成轮换候选").performClick()
+        compose.onNodeWithText("生成新恢复码").performClick()
         compose.waitUntil(20000) { !fixture.state().busy && fixture.state().rotation != null }
     }
 
@@ -41,10 +41,8 @@ class KeyRotationScreenTest {
         UiFixture(compose).use { fixture ->
             val api = attach(fixture)
             prepare(fixture)
-            compose.onNodeWithTag("security").performScrollToNode(hasText("确认轮换并重新授权设备"))
-            compose.onNodeWithText("确认轮换并重新授权设备").assertIsNotEnabled()
-            compose.onNodeWithTag("rotation-saved").performClick()
-            compose.onNodeWithText("确认轮换并重新授权设备").performClick()
+            compose.onNodeWithTag("rotation-recovery-key").assertIsDisplayed()
+            compose.onNodeWithText("我已保存，确认轮换").performClick()
             compose.waitUntil(15000) { !fixture.state().busy && fixture.state().rotation == null }
             assertEquals(2L, fixture.state().revision); assertFalse(fixture.state().unlocked)
             assertTrue(fixture.state().recovery.isEmpty()); assertEquals(1, api.requests.size)

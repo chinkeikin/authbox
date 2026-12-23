@@ -39,10 +39,10 @@ internal class LocalUnlockPrompt(private val activity: MainActivity) {
                         }
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                             if (active !== request) return
-                            cancel(); Toast.makeText(activity, "系统认证未完成，请重试或使用保险库密码", Toast.LENGTH_SHORT).show()
+                            cancel(); Toast.makeText(activity, "系统认证未完成，请重试或使用主密码", Toast.LENGTH_SHORT).show()
                         }
                     })
-        } catch (_: Exception) { cancel(); Toast.makeText(activity, "系统认证不可用，请使用保险库密码", Toast.LENGTH_SHORT).show() }
+        } catch (_: Exception) { cancel(); Toast.makeText(activity, "系统认证不可用，请使用主密码", Toast.LENGTH_SHORT).show() }
     }
     fun resume() {
         if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return

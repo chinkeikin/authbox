@@ -5,7 +5,22 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -13,20 +28,16 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.ResultPoint
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeResult
-import com.journeyapps.barcodescanner.DecoratedBarcodeView
+import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import com.journeyapps.barcodescanner.CameraPreview
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,9 +56,11 @@ import androidx.lifecycle.LifecycleEventObserver
         onDispose { interaction?.invoke(false) }
     }
     val context = LocalContext.current
+    val activity = context as? MainActivity
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        interaction?.invoke(false)
-        Toast.makeText(context, if (granted) "相机权限已允许，请解锁后再次扫码" else "未允许相机，可选择图片或手动输入", Toast.LENGTH_LONG).show()
+        activity?.expectSystemPrompt(false)
+        if (granted) camera = true
+        else { interaction?.invoke(false); Toast.makeText(context, "未允许相机，可选择图片或手动输入", Toast.LENGTH_LONG).show() }
     }
     if (panel == ImportPanel.Methods) ModalBottomSheet(onDismissRequest = onDismissPanel,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -58,7 +71,7 @@ import androidx.lifecycle.LifecycleEventObserver
             ImportMethod(AppGlyph.Scan, "相机扫码", "扫描服务提供的二维码", enabled) {
                 interaction?.invoke(true); onDismissPanel()
                 if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) camera = true
-                else permission.launch(Manifest.permission.CAMERA)
+                else { activity?.expectSystemPrompt(); permission.launch(Manifest.permission.CAMERA) }
             }
             ImportMethod(AppGlyph.Image, "二维码图片", "从相册选择一张或多张图片", enabled) {
                 interaction?.invoke(true); onDismissPanel(); onImages()
@@ -75,7 +88,7 @@ import androidx.lifecycle.LifecycleEventObserver
             visualTransformation = PasswordVisualTransformation()) },
         confirmButton = { Button({ onQr(text); text = ""; manual = false }, enabled = text.isNotBlank() && !state.busy) { Text("加入导入预览") } },
         dismissButton = { TextButton({ text = ""; manual = false }) { Text("取消") } })
-    if (camera) CameraDialog({ value -> onQr(value); camera = false }, { camera = false })
+    if (camera) CameraDialog({ value -> onQr(value); camera = false }, { camera = false; onImages() }, { camera = false })
     if (panel == ImportPanel.Preview && preview.rows.isNotEmpty()) {
         var keep by remember(preview) { mutableStateOf(false) }
         var skip by remember(preview) { mutableStateOf(false) }
@@ -97,7 +110,7 @@ import androidx.lifecycle.LifecycleEventObserver
             }
         }, confirmButton = { Button({ onConfirm(keep, skip); onDismissPanel() }, enabled = preview.complete && state.canEdit && !state.busy &&
             (preview.rows.all { it.payload != null } || skip) && preview.rows.any { it.payload != null && (!it.duplicate || keep) }) { Text("确认保存导入") } },
-            dismissButton = { TextButton(onDismissPanel) { Text("返回继续扫描") } })
+            dismissButton = { TextButton(onDismissPanel) { Text(if (preview.complete) "稍后确认" else "返回继续扫描") } })
     }
 }
 
@@ -130,20 +143,22 @@ import androidx.lifecycle.LifecycleEventObserver
     }
 }
 
-@Composable private fun CameraDialog(onQr: (String) -> Unit, dismiss: () -> Unit) {
+@Composable private fun CameraDialog(onQr: (String) -> Unit, onImages: () -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var status by remember { mutableStateOf("正在打开相机…") }
+    var ready by remember { mutableStateOf(false) }
+    var torch by remember { mutableStateOf(false) }
+    val flash = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) }
     val view = remember {
-        DecoratedBarcodeView(context).apply {
+        BarcodeView(context).apply {
             setDecoderFactory(DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)))
-            setStatusText("")
-            barcodeView.addStateListener(object : CameraPreview.StateListener {
-                override fun previewStarted() { status = "相机已就绪，请对准二维码" }
-                override fun previewStopped() {}
+            addStateListener(object : CameraPreview.StateListener {
+                override fun previewStarted() { ready = true; status = "相机已就绪，请对准二维码" }
+                override fun previewStopped() { ready = false }
                 override fun previewSized() {}
                 override fun cameraClosed() {}
-                override fun cameraError(error: Exception) { status = "相机不可用，可选择本地图片导入" }
+                override fun cameraError(error: Exception) { ready = false; status = "相机不可用，可选择本地图片导入" }
             })
             decodeSingle(object : BarcodeCallback {
                 override fun barcodeResult(result: BarcodeResult) { onQr(result.text) }
@@ -152,21 +167,57 @@ import androidx.lifecycle.LifecycleEventObserver
         }
     }
     DisposableEffect(view, lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) view.pause() else if (event == Lifecycle.Event.ON_RESUME) view.resume() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) { torch = false; view.pause() } else if (event == Lifecycle.Event.ON_RESUME) view.resume()
+        }
         lifecycle.addObserver(observer); view.resume()
         onDispose { lifecycle.removeObserver(observer); view.pause() }
     }
-    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("扫描二维码", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    TextButton(dismiss) { Text("关闭相机") }
+    val accent = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.inversePrimary
+    val sweep by rememberInfiniteTransition(label = "scan").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Reverse), label = "scan")
+    AuthFullScreenDialog(dismiss, lightBars = false) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            Canvas(Modifier.fillMaxSize()) {
+                val side = minOf(size.width * 0.72f, 300.dp.toPx())
+                val left = (size.width - side) / 2; val top = size.height * 0.4f - side / 2
+                val right = left + side; val bottom = top + side
+                val r = 28.dp.toPx(); val arm = 34.dp.toPx(); val inset = 18.dp.toPx()
+                val window = Path().apply { addRoundRect(RoundRect(left, top, right, bottom, CornerRadius(r))) }
+                clipPath(window, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.6f)) }
+                val corners = Path().apply {
+                    moveTo(left, top + arm); lineTo(left, top + r); arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false); lineTo(left + arm, top)
+                    moveTo(right - arm, top); lineTo(right - r, top); arcTo(Rect(right - 2 * r, top, right, top + 2 * r), 270f, 90f, false); lineTo(right, top + arm)
+                    moveTo(right, bottom - arm); lineTo(right, bottom - r); arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 0f, 90f, false); lineTo(right - arm, bottom)
+                    moveTo(left + arm, bottom); lineTo(left + r, bottom); arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 90f, 90f, false); lineTo(left, bottom - arm)
                 }
-                AndroidView(factory = { view }, modifier = Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.large))
-                Text(status, style = MaterialTheme.typography.titleMedium)
-                Text("二维码在本机识别。锁定保险库会取消尚未确认的导入。", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                drawPath(corners, accent, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+                if (ready) {
+                    val y = top + inset + (side - 2 * inset) * sweep
+                    drawLine(Brush.horizontalGradient(listOf(Color.Transparent, accent, Color.Transparent), left + inset, right - inset),
+                        Offset(left + inset, y), Offset(right - inset, y), 2.dp.toPx(), StrokeCap.Round)
+                }
+            }
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalIconButton(dismiss) { AuthGlyph(AppGlyph.Close, Modifier.size(20.dp), description = "关闭相机") }
+                    Text("扫描二维码", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    if (flash) FilledTonalIconToggleButton(torch, { torch = it; view.setTorch(it) }, enabled = ready) {
+                        AuthGlyph(AppGlyph.Flash, Modifier.size(20.dp), description = if (torch) "关闭手电筒" else "打开手电筒")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(status, style = MaterialTheme.typography.titleMedium)
+                        Text("二维码只在本机识别。锁定保险库会取消尚未确认的导入。", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onImages, Modifier.fillMaxWidth()) {
+                            AuthGlyph(AppGlyph.Image, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("改用相册图片")
+                        }
+                    }
+                }
             }
         }
     }

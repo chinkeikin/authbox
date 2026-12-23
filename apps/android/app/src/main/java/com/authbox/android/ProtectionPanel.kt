@@ -17,13 +17,13 @@ import androidx.compose.ui.unit.dp
     var idle by remember { mutableStateOf(settings.idleSeconds) }
     var clipboard by remember { mutableStateOf(settings.clipboardSeconds) }
     Column {
-        ProtectionChoice("后台锁定", background, listOf(0 to "立即", 15 to "15 秒", 30 to "30 秒", 60 to "60 秒")) { background = it; settings.backgroundSeconds = it }
+        ProtectionChoice("后台锁定", background, listOf(0 to "立即", 15 to "15 秒", 30 to "30 秒", 60 to "60 秒", -1 to "关闭")) { background = it; settings.backgroundSeconds = it }
         HorizontalDivider()
-        ProtectionChoice("闲置锁定", idle, listOf(60 to "1 分钟", 300 to "5 分钟", 900 to "15 分钟")) { idle = it; settings.idleSeconds = it }
+        ProtectionChoice("闲置锁定", idle, listOf(60 to "1 分钟", 300 to "5 分钟", 900 to "15 分钟", -1 to "关闭")) { idle = it; settings.idleSeconds = it }
         HorizontalDivider()
-        ProtectionChoice("验证码剪贴板清理", clipboard, listOf(15 to "15 秒", 30 to "30 秒", 60 to "60 秒")) { clipboard = it; settings.clipboardSeconds = it }
+        ProtectionChoice("验证码剪贴板清理", clipboard, listOf(15 to "15 秒", 30 to "30 秒", 60 to "60 秒", -1 to "关闭")) { clipboard = it; settings.clipboardSeconds = it }
         Spacer(Modifier.height(12.dp))
-        SecurityBody("切到后台会立即隐藏明文，普通保险库按所选时长锁定。熄屏和敏感操作始终立即锁定。")
+        SecurityBody("切到后台会立即隐藏明文，普通保险库按所选时长锁定。熄屏和敏感操作始终立即锁定。选择关闭后，对应的自动锁定或清理不再执行。")
         Spacer(Modifier.height(8.dp))
         SecurityBody("若系统限制后台访问剪贴板，返回应用时会核对并清理先前复制的验证码。")
     }

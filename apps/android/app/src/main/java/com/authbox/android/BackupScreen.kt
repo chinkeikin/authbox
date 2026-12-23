@@ -35,6 +35,10 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
     var decrypt by remember { mutableStateOf<String?>(null) }
     var replace by remember(state.selected, state.preview) { mutableStateOf(false) }
     val activity = LocalContext.current as MainActivity
+    val copy: (String) -> Unit = {
+        activity.copySensitive(it)
+        android.widget.Toast.makeText(activity, "已复制，稍后会自动清除剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+    }
     val idle = !account.busy && !state.busy
     androidx.activity.compose.BackHandler(onBack = back)
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -61,16 +65,17 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
                             }
                             item {
                                 AuthSection("导出备份") {
-                                    Text(if (account.pending) "文件会包含本机待上传的修改。" else "保存完整的加密快照，之后可用保险库密码或恢复密钥在其他设备打开。")
+                                    Text(if (account.pending) "文件会包含本机待上传的修改。" else "保存完整的加密快照，之后可用主密码或紧急恢复码在其他设备打开。")
                                     Button({ model.prepareBackupExport(origin, username) }, enabled = account.unlocked && account.role == "manager" && idle,
                                         modifier = Modifier.fillMaxWidth()) { Text("导出账号加密备份") }
                                 }
                             }
                             item {
-                                AuthSection("密码与恢复密钥") {
+                                AuthSection("密码与紧急恢复码") {
                                     VaultWrapControls(account.canEdit && account.unlocked && idle,
                                         { model.rewrap(origin, username, it, "password") }, { model.prepareVaultRecoveryKey(origin, username) },
-                                        account.recovery.singleOrNull()?.takeIf { it.startsWith("ABR1-") }, { model.confirmVaultRecoveryKey(origin, username, it) })
+                                        account.recovery.singleOrNull()?.takeIf { it.startsWith("ABR1-") }, { model.confirmVaultRecoveryKey(origin, username, it) },
+                                        model::dismissRecovery, copy)
                                     BackupHint("在已解锁的管理设备上可更换密码或密钥。更换后需同步到云端。")
                                 }
                             }
@@ -134,8 +139,8 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
                                         if (state.local.quickEnabled)
                                             AuthMenuRow("关闭离线副本系统解锁", AppGlyph.Shield, backups::disableQuick, enabled = !state.busy)
                                         if (state.local.unlocked) VaultWrapControls(!state.busy, { backups.rewrap(it, "password") },
-                                            backups::generateRecoveryKey, state.recoveryKey, backups::confirmRecoveryKey)
-                                        BackupHint("旧备份需使用导出时的密码或恢复密钥。")
+                                            backups::generateRecoveryKey, state.recoveryKey, backups::confirmRecoveryKey, backups::dismissRecoveryKey, copy)
+                                        BackupHint("旧备份需使用导出时的密码或紧急恢复码。")
                                     }
                                 }
                             }
@@ -175,30 +180,33 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
     }
 }
 
-@Composable private fun VaultWrapControls(enabled: Boolean, password: (String) -> Unit, generate: () -> Unit, key: String?, confirm: (Boolean) -> Unit) {
+@Composable private fun VaultWrapControls(enabled: Boolean, password: (String) -> Unit, generate: () -> Unit, key: String?, confirm: (Boolean) -> Unit,
+    cancel: () -> Unit, copy: (String) -> Unit) {
     var changing by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf(false) }
-    LaunchedEffect(key) { saved = false }
-    AuthMenuRow("更换保险库密码", AppGlyph.Key, { changing = true }, enabled = enabled)
-    AuthMenuRow("生成新保险库恢复密钥", AppGlyph.Recovery, generate, enabled = enabled)
-    if (key != null) {
-        Text("请离线保存新 ABR1 密钥，确认后才更新封装。它不能代替账号恢复码。")
-        Text(key)
-        AuthCheckRow(saved, { saved = it }, "已离线保存新保险库恢复密钥")
-        Button({ confirm(saved) }, enabled = enabled && saved) { Text("确认启用新恢复密钥") }
-    }
+    AuthMenuRow("更换主密码", AppGlyph.Key, { changing = true }, enabled = enabled)
+    AuthMenuRow("生成新紧急恢复码", AppGlyph.Recovery, generate, enabled = enabled)
+    if (key != null) AlertDialog(onDismissRequest = {}, title = { Text("保存新的紧急恢复码") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("请把它保存到手机以外。启用后以新码为准，旧备份仍需用旧码解密。")
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Text(key, Modifier.padding(12.dp).testTag("new-recovery-key"), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            }
+            OutlinedButton({ copy(key) }, Modifier.fillMaxWidth()) { Text("复制") }
+        }
+    }, confirmButton = { Button({ confirm(true) }, enabled = enabled) { Text("我已保存，启用新恢复码") } },
+        dismissButton = { TextButton(cancel, enabled = enabled) { Text("取消") } })
     if (changing) {
         var next by remember { mutableStateOf("") }
         var repeated by remember { mutableStateOf("") }
         CloseOnBackground { next = ""; repeated = ""; changing = false }
-        AlertDialog(onDismissRequest = { changing = false }, title = { Text("更换保险库密码") }, text = {
+        AlertDialog(onDismissRequest = { changing = false }, title = { Text("更换主密码") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("已解锁的保险库可设置新密码，不改变平台登录密码。旧备份仍可用旧密码解密，请保留对应关系。")
-                VaultSecretField(next, { next = it }, "新保险库密码")
-                VaultSecretField(repeated, { repeated = it }, "再次输入新保险库密码")
+                VaultSecretField(next, { next = it }, "新主密码")
+                VaultSecretField(repeated, { repeated = it }, "再次输入新主密码")
             }
         }, confirmButton = { TextButton({ val secret = next; next = ""; repeated = ""; changing = false; password(secret) },
-            enabled = enabled && next.toByteArray(Charsets.UTF_8).size in 8..1024 && next == repeated) { Text("确认更换保险库密码") } },
+            enabled = enabled && next.toByteArray(Charsets.UTF_8).size in 8..1024 && next == repeated) { Text("确认更换主密码") } },
             dismissButton = { TextButton({ changing = false }) { Text("取消") } })
     }
 }
@@ -214,8 +222,8 @@ private enum class BackupArea(val label: String, val glyph: AppGlyph) {
     CloseOnBackground { secret = ""; close() }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AuthCheckRow(recovery, { recovery = it; secret = "" }, "使用保险库恢复密钥 ABR1")
-            VaultSecretField(secret, { secret = it }, if (recovery) "保险库恢复密钥 ABR1" else "备份的保险库密码")
+            AuthCheckRow(recovery, { recovery = it; secret = "" }, "使用紧急恢复码")
+            VaultSecretField(secret, { secret = it }, if (recovery) "紧急恢复码" else "备份的主密码")
         }
     }, confirmButton = { TextButton({ val value = secret; secret = ""; confirm(value, if (recovery) "recovery" else "password") }, enabled = secret.isNotEmpty()) { Text("解密") } },
         dismissButton = { TextButton(close) { Text("取消") } })

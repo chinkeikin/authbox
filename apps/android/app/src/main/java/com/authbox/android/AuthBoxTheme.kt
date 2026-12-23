@@ -27,39 +27,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val Day = lightColorScheme(
-    primary = Color(0xFF12624F), onPrimary = Color.White,
-    primaryContainer = Color(0xFFCCF0DE), onPrimaryContainer = Color(0xFF0A4838),
-    secondary = Color(0xFF49645B), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE1EDE5), onSecondaryContainer = Color(0xFF233F35),
-    tertiary = Color(0xFF216578), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFCDEDF1), onTertiaryContainer = Color(0xFF103E49),
-    background = Color(0xFFF4F7F3), onBackground = Color(0xFF162A23),
-    surface = Color(0xFFF4F7F3), onSurface = Color(0xFF162A23),
-    surfaceBright = Color.White, surfaceDim = Color(0xFFD8E2DA),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF0F5EF),
-    surfaceContainer = Color(0xFFE9F0E9), surfaceContainerHigh = Color(0xFFE2EBE3),
-    surfaceContainerHighest = Color(0xFFDCE6DE), surfaceVariant = Color(0xFFE1EBE3),
-    onSurfaceVariant = Color(0xFF4D6056), outline = Color(0xFF71867B), outlineVariant = Color(0xFFD0DDD3),
-    inverseSurface = Color(0xFF1D332A), inverseOnSurface = Color(0xFFF1F6F0),
-    inversePrimary = Color(0xFF9CE3BE), surfaceTint = Color(0xFF12624F)
+    primary = Color(0xFF0B6B53), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6F2E6), onPrimaryContainer = Color(0xFF063B2D),
+    secondary = Color(0xFF51605A), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE9EDEB), onSecondaryContainer = Color(0xFF1F2A26),
+    tertiary = Color(0xFF2B5F86), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFDCEAF6), onTertiaryContainer = Color(0xFF12344D),
+    background = Color(0xFFF5F6F7), onBackground = Color(0xFF15191B),
+    surface = Color(0xFFF5F6F7), onSurface = Color(0xFF15191B),
+    surfaceBright = Color.White, surfaceDim = Color(0xFFDCE0E2),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9FAFA),
+    surfaceContainer = Color(0xFFEFF1F2), surfaceContainerHigh = Color(0xFFE9ECED),
+    surfaceContainerHighest = Color(0xFFE2E6E8), surfaceVariant = Color(0xFFE6E9EB),
+    onSurfaceVariant = Color(0xFF5A6368), outline = Color(0xFF8A9398), outlineVariant = Color(0xFFDDE1E4),
+    inverseSurface = Color(0xFF23292C), inverseOnSurface = Color(0xFFF1F3F4),
+    inversePrimary = Color(0xFF6FD9B0), surfaceTint = Color(0xFF0B6B53)
 )
 
 private val Night = darkColorScheme(
-    primary = Color(0xFF99DFBD), onPrimary = Color(0xFF053927),
-    primaryContainer = Color(0xFF244E3D), onPrimaryContainer = Color(0xFFD0F3DC),
-    secondary = Color(0xFFB0CCBB), onSecondary = Color(0xFF173528),
-    secondaryContainer = Color(0xFF2A4034), onSecondaryContainer = Color(0xFFCEDECF),
-    tertiary = Color(0xFF92D0DD), onTertiary = Color(0xFF0D3540),
-    tertiaryContainer = Color(0xFF214854), onTertiaryContainer = Color(0xFFCDEDF1),
-    background = Color(0xFF101A16), onBackground = Color(0xFFE4ECE5),
-    surface = Color(0xFF101A16), onSurface = Color(0xFFE4ECE5),
-    surfaceBright = Color(0xFF34433B), surfaceDim = Color(0xFF0D1511),
-    surfaceContainerLowest = Color(0xFF192620), surfaceContainerLow = Color(0xFF17231C),
-    surfaceContainer = Color(0xFF1E2C24), surfaceContainerHigh = Color(0xFF27372E),
-    surfaceContainerHighest = Color(0xFF304238), surfaceVariant = Color(0xFF2A3B31),
-    onSurfaceVariant = Color(0xFFB1C4B7), outline = Color(0xFF81998B), outlineVariant = Color(0xFF394D40),
-    inverseSurface = Color(0xFFDFE9DF), inverseOnSurface = Color(0xFF182A20),
-    inversePrimary = Color(0xFF12624F), surfaceTint = Color(0xFF99DFBD)
+    primary = Color(0xFF6FD9B0), onPrimary = Color(0xFF00382A),
+    primaryContainer = Color(0xFF0F4D3C), onPrimaryContainer = Color(0xFFC9F2E0),
+    secondary = Color(0xFFB4C0BB), onSecondary = Color(0xFF1F2A26),
+    secondaryContainer = Color(0xFF262D30), onSecondaryContainer = Color(0xFFD5DCD9),
+    tertiary = Color(0xFF9CC8EA), onTertiary = Color(0xFF0C3049),
+    tertiaryContainer = Color(0xFF1D4560), onTertiaryContainer = Color(0xFFD3E8F8),
+    background = Color(0xFF0F1214), onBackground = Color(0xFFE6E9EA),
+    surface = Color(0xFF0F1214), onSurface = Color(0xFFE6E9EA),
+    surfaceBright = Color(0xFF353C40), surfaceDim = Color(0xFF0B0D0F),
+    surfaceContainerLowest = Color(0xFF191D20), surfaceContainerLow = Color(0xFF15191B),
+    surfaceContainer = Color(0xFF1C2124), surfaceContainerHigh = Color(0xFF242A2E),
+    surfaceContainerHighest = Color(0xFF2D3439), surfaceVariant = Color(0xFF272D31),
+    onSurfaceVariant = Color(0xFFA7B0B5), outline = Color(0xFF7A858B), outlineVariant = Color(0xFF2E353A),
+    inverseSurface = Color(0xFFE6E9EA), inverseOnSurface = Color(0xFF1C2124),
+    inversePrimary = Color(0xFF0B6B53), surfaceTint = Color(0xFF6FD9B0)
 )
 
 private val DefaultType = Typography()
@@ -76,7 +76,7 @@ private val AuthType = Typography(
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) Night else Day,
         typography = AuthType,
-        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp)),
+        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(24.dp)),
         content = content
     )
 }
@@ -108,6 +108,7 @@ internal enum class AppGlyph(val drawing: String) {
     Recovery("M4,11a8,8 0,1 1,2 7 M4,5v6h6 M10,12h4 M12,10v4"),
     Edit("M4,16l12,-12l4,4L8,20l-5,1z M13,7l4,4"),
     Close("M5,5l14,14 M19,5L5,19"),
+    Flash("M13,2L5,13h6l-1,9l8,-11h-6z"),
     Tune("M3,6h3 M10,6h11 M3,12h11 M18,12h3 M3,18h3 M10,18h11 M8,4v4 M16,10v4 M8,16v4"),
     Sync("M20,10a8,8 0,0 0,-14 -4L3,9 M3,4v5h5 M4,14a8,8 0,0 0,14 4l3,-3 M21,20v-5h-5"),
     File("M5,3h9l5,5v13H5z M14,3v6h5 M8,14h8 M8,17h5"),
@@ -148,10 +149,9 @@ internal enum class AppGlyph(val drawing: String) {
 }
 
 @Composable internal fun AuthSection(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
     }
@@ -163,7 +163,7 @@ internal enum class AppGlyph(val drawing: String) {
         color = Color.Transparent, contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = MaterialTheme.shapes.small, color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
+            Surface(shape = MaterialTheme.shapes.small, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
                 Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { AuthGlyph(glyph, Modifier.size(20.dp)) }
             }
             Column(Modifier.weight(1f)) {
@@ -173,4 +173,17 @@ internal enum class AppGlyph(val drawing: String) {
             AuthGlyph(AppGlyph.Forward, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
         }
     }
+}
+
+@Composable internal fun AuthFullScreenDialog(onDismiss: () -> Unit, lightBars: Boolean = !isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    androidx.compose.runtime.DisposableEffect(lightBars) {
+        val window = (view.context as? android.app.Activity)?.window
+        val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val previous = bars?.isAppearanceLightStatusBars
+        bars?.isAppearanceLightStatusBars = lightBars
+        onDispose { if (previous != null) bars.isAppearanceLightStatusBars = previous }
+    }
+    Surface(Modifier.fillMaxSize()) { content() }
 }

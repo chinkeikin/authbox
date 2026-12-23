@@ -47,19 +47,18 @@ class RegistrationScreenTest {
                 it.prepareImport(input.getString("backup"), input.getString("password"), "password"); it.confirmImport(false)
             }
             UiFixture(compose).use { fixture ->
-                fixture.waitText("备份与保险库")
-                compose.onNodeWithText("备份与保险库").performClick()
+                fixture.openFiles()
                 compose.onNodeWithText("离线副本").performClick()
                 compose.onNodeWithTag("backup").performScrollToNode(hasText("接入新账号同步"))
                 compose.onNodeWithText("接入新账号同步").performClick()
                 copyNode("选择恢复材料包保存位置"); chooseTarget(true)
                 copyNode("新平台账号"); compose.onNodeWithText("新平台账号").performTextReplacement(user)
-                copyNode("源副本使用 ABR1"); compose.onNodeWithTag("source-recovery").performClick()
-                copyNode("源副本密码或恢复密钥"); compose.onNodeWithText("源副本密码或恢复密钥").performTextInput(fixture.input.getString("recoveryKey"))
-                copyNode("新同步保险库密码"); compose.onNodeWithText("新同步保险库密码").performTextInput("AuthBox copied UI vault password")
-                copyNode("再次输入新同步保险库密码"); compose.onNodeWithText("再次输入新同步保险库密码").performTextInput("mismatch")
+                copyNode("源副本使用紧急恢复码"); compose.onNodeWithTag("source-recovery").performClick()
+                copyNode("源副本密码或紧急恢复码"); compose.onNodeWithText("源副本密码或紧急恢复码").performTextInput(fixture.input.getString("recoveryKey"))
+                copyNode("新同步主密码"); compose.onNodeWithText("新同步主密码").performTextInput("AuthBox copied UI vault password")
+                copyNode("再次输入新同步主密码"); compose.onNodeWithText("再次输入新同步主密码").performTextInput("mismatch")
                 copyNode("生成新账号保险库与恢复包"); compose.onNodeWithText("生成新账号保险库与恢复包").assertIsNotEnabled()
-                copyNode("再次输入新同步保险库密码"); compose.onNodeWithText("再次输入新同步保险库密码").performTextReplacement("AuthBox copied UI vault password")
+                copyNode("再次输入新同步主密码"); compose.onNodeWithText("再次输入新同步主密码").performTextReplacement("AuthBox copied UI vault password")
                 copyNode("确认创建独立副本，原账号和离线副本保持独立"); compose.onNodeWithTag("copy-confirm").performClick()
                 copyNode("生成新账号保险库与恢复包"); compose.onNodeWithText("生成新账号保险库与恢复包").performClick()
                 compose.waitUntil(20000) { !fixture.state().busy && fixture.state().registrationMaterialId != null }
@@ -86,30 +85,12 @@ class RegistrationScreenTest {
         }
     }
 
-    @Test fun freshRegistrationAlsoWritesCompleteRecoveryKit() {
-        prepareBackupProvider()
+    @Test fun freshDeviceOffersOnlyGoogleSignIn() {
         UiFixture(compose, withVault = false).use { fixture ->
-            fixture.waitText("新建平台账号")
-            compose.onNodeWithText("新建平台账号").performScrollTo().performClick()
-            chooseTarget()
-            compose.onNodeWithText("保险库密码（可离线解锁）").performScrollTo().performTextInput("Fresh UI vault password")
-            compose.onNodeWithText("生成保险库与恢复材料").performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("再次输入保险库密码").performScrollTo().performTextInput("Fresh UI vault password")
-            compose.onNodeWithText("生成保险库与恢复材料").performScrollTo().performClick()
-            compose.waitUntil(15000) { !fixture.state().busy && fixture.state().registrationMaterialId != null }
-            val encoded = context.contentResolver.openInputStream(backupUri("output"))!!.bufferedReader().use { it.readText() }
-            val kit = RecoveryKit.inspect(encoded)
-            assertEquals(fixture.state().registrationMaterialId, kit.getString("vaultId"))
-            assertEquals(0, fixture.state().registration?.entities)
-            assertEquals(8, kit.getJSONArray("accountRecoveryCodes").length())
-            assertFalse(encoded.contains("Fresh UI vault password"))
-            compose.onNodeWithText("确认注册").performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithTag("registration-saved").performScrollTo().performClick()
-            compose.onNodeWithText("确认注册").performScrollTo().assertIsNotEnabled()
-            compose.onNodeWithText("登录密码").performScrollTo().performTextInput("Synthetic UI login password")
-            compose.onNodeWithText("再次输入登录密码").performScrollTo().performTextInput("Synthetic UI login password")
-            compose.onNodeWithText("注册邀请码").performScrollTo().performTextInput(b64(ByteArray(32)))
-            compose.onNodeWithText("确认注册").performScrollTo().assertIsEnabled()
+            fixture.waitText("使用 Google 登录")
+            compose.onNodeWithText("使用 Google 登录").assertIsEnabled()
+            compose.onNodeWithText("从备份文件恢复").assertExists()
+            compose.onAllNodesWithText("主密码").assertCountEquals(0)
         }
     }
 }

@@ -61,6 +61,7 @@ class ManagementScreenTest {
             compose.onNodeWithText("保存到本机").performClick()
             compose.waitUntil(10000) { !fixture.state().busy && fixture.state().entities.any { it.type == "account" && it.payload.getString("account") == "qa@example.invalid" } }
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
+            compose.onNodeWithContentDescription("搜索").performClick()
             compose.onNodeWithText("搜索账号或分组").performTextInput("可搜索备注")
             compose.onNodeWithText("搜索账号或分组").performImeAction()
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
@@ -87,6 +88,25 @@ class ManagementScreenTest {
             compose.onNodeWithText("返回验证码").performClick()
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
             compose.onNodeWithText("修改已加密保存在本机，等待同步").assertExists()
+            compose.onNodeWithContentDescription("搜索").performClick()
+            compose.onNodeWithText("搜索账号或分组").performTextInput("可搜索备注")
+            compose.onNodeWithText("搜索账号或分组").performImeAction()
+            compose.onNodeWithContentDescription("保险库菜单").performClick()
+            compose.onNodeWithText("批量选择").performClick()
+            compose.onAllNodes(isToggleable()).filterToOne(hasAnyAncestor(hasTestTag("accounts"))).performClick()
+            compose.onNodeWithTag("accounts").performScrollToIndex(0)
+            compose.onNodeWithText("批量管理").performClick()
+            compose.onNodeWithText("移入回收站").performClick()
+            compose.onNodeWithText("确认移入").performClick()
+            compose.waitUntil(10000) { compose.onAllNodesWithText("qa@example.invalid", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithContentDescription("保险库菜单").performClick()
+            compose.onNodeWithText("回收站").performClick()
+            compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
+            compose.onNodeWithText("永久删除").performClick()
+            compose.onNodeWithText("确认永久删除").performClick()
+            compose.waitUntil(10000) { !fixture.state().busy && fixture.state().entities.none { it.type == "account" && it.payload.getString("account") == "qa@example.invalid" } }
+            compose.onNodeWithText("清空回收站").assertDoesNotExist()
+            compose.onNodeWithText("回收站为空").assertExists()
         }
     }
 }

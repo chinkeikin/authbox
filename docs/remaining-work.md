@@ -4,7 +4,7 @@
 
 按最新安排，先补齐功能并逐步做合成数据验证；摄像头实扫、真实迁移、故障恢复演练和发布验收放在功能开发完成后统一执行。
 
-本轮已补齐 Android 设备授权/撤销、平台密码修改、账号恢复码轮换与恢复，见[账号安全记录](android-security-results.md)。
+本轮已补齐 Android 设备授权/撤销、平台密码修改、账号恢复码轮换与恢复，见[账号安全记录](android-security-results.md)。改为 Google 登录后，平台密码修改和账号恢复码轮换的界面已移除，接口保留。
 
 保险库密码/恢复密钥封装管理、文件导入导出及独立离线副本已实现，功能验证见[备份与离线恢复记录](android-backup-results.md)。
 
@@ -33,7 +33,7 @@ Android 已重整验证码首页、登录与解锁、导入、设置、备份和
 
 ## Google 和 NAS
 
-- Google 登录已接入服务端、Android 和 Chrome。服务端已用真实 Google 账号在免费测试域名通过绑定、只读登录和解绑撤销；Android 与 Chrome 界面的真实授权仍待使用指定 OnePlus 验证。[Google 验证记录](feasibility/google.md)
+- 客户端已改为只用 Google 登录加一个主密码，服务端按 Google 邮箱白名单开放注册，见[需求 5.4](requirements-v1.md)。服务端本地测试和 Chrome 合成授权已通过；Android 新登录流程和 Chrome 扩展的真实 Google 授权仍待在真机实测。绑定、登录和解绑撤销的旧流程曾在免费测试域名用真实账号通过。[Google 验证记录](feasibility/google.md)
 - NAS 专用 backup_reader 凭据的签发、撤销、轮换及只读接口；账号恢复时同步撤销旧备份凭据。
 - NAS 定时主动 HTTPS 拉取、固定版本下载、校验、原子落盘、互斥和保留策略、失败状态。此前只验证网络与样本拉取。
 

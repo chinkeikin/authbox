@@ -4,10 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,14 +12,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-
-private fun validLoginPassword(value: String) = value.toByteArray(Charsets.UTF_8).size in 8..256
 
 @Composable internal fun CloseOnBackground(close: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -34,14 +27,9 @@ private fun validLoginPassword(value: String) = value.toByteArray(Charsets.UTF_8
     }
 }
 
-@Composable private fun SecretField(value: String, change: (String) -> Unit, label: String) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-}
-
 private enum class SecurityPage(val title: String) {
-    Overview("账号与设备"), Protection("本机保护"), Devices("设备授权"), Password("密码与恢复码"),
-    Google("Google 快捷登录"), Sync("同步设置"), Rotation("保险库主密钥")
+    Overview("账号与设备"), Protection("本机保护"), Devices("设备授权"),
+    Sync("同步设置"), Rotation("保险库主密钥")
 }
 
 private fun roleLabel(role: String?): String = when (role) {
@@ -65,16 +53,14 @@ private fun roleLabel(role: String?): String = when (role) {
 }
 
 @Composable internal fun AccountSecurityScreen(state: ScreenState, back: () -> Unit, refresh: () -> Unit,
-    update: (String, Boolean) -> Unit, changePassword: (String, String) -> Unit,
-    generate: () -> Unit, rotate: (Boolean) -> Unit, onBackup: (() -> Unit)? = null,
+    update: (String, Boolean) -> Unit,
+    onBackup: (() -> Unit)? = null,
     autoSync: ((Boolean) -> Unit)? = null, retrySync: (() -> Unit)? = null,
     enableQuick: (() -> Unit)? = null, disableQuick: (() -> Unit)? = null,
     prepareRotation: ((String, String, String) -> Unit)? = null, confirmRotation: ((String, Boolean) -> Unit)? = null,
-    cancelRotation: (() -> Unit)? = null, googleControls: (@Composable () -> Unit)? = null) {
-    var password by remember { mutableStateOf(false) }
+    cancelRotation: (() -> Unit)? = null, email: String? = null,
+    copy: ((String) -> Unit)? = null) {
     var target by remember { mutableStateOf<Pair<DeviceInfo, Boolean>?>(null) }
-    var saved by remember { mutableStateOf(false) }
-    LaunchedEffect(state.recovery) { saved = false }
     val manager = state.role == "manager" && !state.busy
     var page by remember { mutableStateOf(SecurityPage.Overview) }
     val navigateBack: () -> Unit = { if (page == SecurityPage.Overview) back() else page = SecurityPage.Overview }
@@ -95,15 +81,23 @@ private fun roleLabel(role: String?): String = when (role) {
                 when (page) {
                     SecurityPage.Overview -> {
                         item {
-                            AuthSection("账号安全") {
+                            AuthSection("账号") {
                                 Column {
-                                    AuthMenuRow(SecurityPage.Devices.title, AppGlyph.Devices, { page = SecurityPage.Devices }, roleLabel(state.role))
-                                    HorizontalDivider()
-                                    AuthMenuRow(SecurityPage.Password.title, AppGlyph.Key, { page = SecurityPage.Password }, "登录密码、一次性账号恢复码", state.role == "manager")
-                                    if (state.role == "manager" && googleControls != null) {
+                                    if (email != null) {
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp, vertical = 6.dp).testTag("google-account"),
+                                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+                                                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { AuthGlyph(AppGlyph.User, Modifier.size(20.dp)) }
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(email, style = MaterialTheme.typography.titleSmall)
+                                                Text("当前登录的 Google 账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                         HorizontalDivider()
-                                        AuthMenuRow(SecurityPage.Google.title, AppGlyph.User, { page = SecurityPage.Google })
                                     }
+                                    AuthMenuRow(SecurityPage.Devices.title, AppGlyph.Devices, { page = SecurityPage.Devices }, roleLabel(state.role))
                                 }
                             }
                         }
@@ -123,7 +117,7 @@ private fun roleLabel(role: String?): String = when (role) {
                             }
                         }
                         if (prepareRotation != null && confirmRotation != null && cancelRotation != null) item {
-                            AuthSection("高级安全") {
+                            AuthSection("高级") {
                                 AuthMenuRow(SecurityPage.Rotation.title, AppGlyph.Key, { page = SecurityPage.Rotation },
                                     if (state.rotation == null) "更换主密钥并重新授权设备" else "有待处理的轮换", state.role == "manager")
                             }
@@ -134,7 +128,7 @@ private fun roleLabel(role: String?): String = when (role) {
                         if (enableQuick != null && disableQuick != null) item {
                             AuthSection("系统便捷解锁") {
                                 SecurityBody(if (state.quickEnabled) "已启用。每次解锁仍需通过系统身份认证。"
-                                    else "先用保险库密码或恢复密钥解锁，再启用本机的指纹或锁屏认证。需要 Android 11 或以上。")
+                                    else "先用主密码或紧急恢复码解锁，再启用本机的指纹或锁屏认证。需要 Android 11 或以上。")
                                 OutlinedButton(enableQuick, enabled = !state.busy && state.unlocked) { Text(if (state.quickEnabled) "重新启用系统解锁" else "启用系统解锁") }
                                 if (state.quickEnabled) TextButton(disableQuick, enabled = !state.busy) { Text("关闭本机系统解锁") }
                             }
@@ -180,41 +174,15 @@ private fun roleLabel(role: String?): String = when (role) {
                         }
                         item { SecurityBody("撤销后该设备将无法联网访问。已下载的密文和已取得的密钥仍保留在对方设备上。") }
                     }
-                    SecurityPage.Password -> {
-                        item {
-                            AuthSection("平台登录密码") {
-                                SecurityBody("修改后其他会话需重新登录。保险库仍使用原密码解锁。")
-                                OutlinedButton({ password = true }, enabled = manager) { Text("修改平台登录密码") }
-                            }
-                        }
-                        item {
-                            AuthSection("一次性账号恢复码") {
-                                SecurityBody("用于重设登录密码并撤销旧设备。确认启用新码后，旧码立即作废。解密保险库还需要保险库密码或恢复密钥。")
-                                OutlinedButton(generate, enabled = manager) { Text("生成新账号恢复码") }
-                            }
-                        }
-                        if (state.recovery.size == 8 && state.recovery.all { it.startsWith("ABAC1-") }) item {
-                            AuthSection("离线保存恢复码") {
-                                SecurityBody("每个码可用一次。离开应用后，这批恢复码会隐藏。")
-                                state.recovery.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium) }
-                                AuthCheckRow(saved, { saved = it }, "已离线保存新账号恢复码")
-                                Button({ rotate(saved) }, enabled = manager && saved) { Text("确认作废旧码并启用新码") }
-                            }
-                        }
-                    }
-                    SecurityPage.Google -> if (state.role == "manager" && googleControls != null) item {
-                        AuthSection("绑定管理") { googleControls() }
-                    }
                     SecurityPage.Rotation -> if (prepareRotation != null && confirmRotation != null && cancelRotation != null) item {
                         AuthSection(if (state.rotation == null) "轮换主密钥前" else "当前轮换") {
-                            KeyRotationPanel(state, prepareRotation, confirmRotation, cancelRotation)
+                            KeyRotationPanel(state, prepareRotation, confirmRotation, cancelRotation, copy)
                         }
                     }
                 }
             }
         }
     }
-    if (password) PasswordChangeDialog(state.busy, { password = false }) { old, next -> password = false; changePassword(old, next) }
     target?.let { (device, approve) ->
         CloseOnBackground { target = null }
         AlertDialog(onDismissRequest = { target = null }, title = { Text(if (approve) "确认批准管理设备" else "确认撤销设备") },
@@ -224,85 +192,4 @@ private fun roleLabel(role: String?): String = when (role) {
             confirmButton = { TextButton({ target = null; update(device.id, approve) }, enabled = manager) { Text("确认操作") } },
             dismissButton = { TextButton({ target = null }) { Text("取消") } })
     }
-}
-
-@Composable internal fun GoogleBindingPanel(state: GoogleUiState, enabled: Boolean, refresh: () -> Unit,
-    start: (String) -> Unit, check: () -> Unit, confirm: () -> Unit, unbind: (String) -> Unit, cancel: () -> Unit) {
-    var passwordAction by remember { mutableStateOf<String?>(null) }
-    val binding = state.binding
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        when {
-            state.bindingPending -> {
-                val email = state.confirmedEmail
-                if (email == null) {
-                    OutlinedButton(check, enabled = enabled) { Text("检查 Google 授权结果") }
-                } else {
-                    Text("将 $email 绑定到当前 AuthBox 账号")
-                    Button(confirm, enabled = enabled) { Text("确认绑定 Google 账号") }
-                }
-                TextButton(cancel, enabled = enabled) { Text("取消绑定") }
-            }
-            binding?.email != null -> {
-                Text("已绑定 ${binding.email}")
-                OutlinedButton({ passwordAction = "解绑 Google 账号" }, enabled = enabled) { Text("解绑 Google 账号") }
-            }
-            binding?.enabled == true -> OutlinedButton({ passwordAction = "绑定 Google 账号" }, enabled = enabled) { Text("绑定 Google 账号") }
-            binding != null -> Text("当前服务未启用 Google 登录")
-            else -> OutlinedButton(refresh, enabled = enabled) { Text("检查 Google 绑定状态") }
-        }
-    }
-    passwordAction?.let { action ->
-        var secret by remember { mutableStateOf("") }
-        CloseOnBackground { passwordAction = null }
-        AlertDialog(onDismissRequest = { passwordAction = null }, title = { Text(action) },
-            text = {
-                Column {
-                    if (action == "解绑 Google 账号") Text("解绑会撤销通过 Google 登录的会话。")
-                    SecretField(secret, { secret = it }, "当前平台登录密码")
-                }
-            }, confirmButton = {
-                TextButton({
-                    val current = secret
-                    secret = ""
-                    passwordAction = null
-                    if (action == "解绑 Google 账号") unbind(current) else start(current)
-                }, enabled = enabled && validLoginPassword(secret)) { Text("继续") }
-            }, dismissButton = { TextButton({ passwordAction = null }) { Text("取消") } })
-    }
-}
-
-@Composable private fun PasswordChangeDialog(busy: Boolean, close: () -> Unit, confirm: (String, String) -> Unit) {
-    var old by remember { mutableStateOf("") }
-    var next by remember { mutableStateOf("") }
-    var repeated by remember { mutableStateOf("") }
-    CloseOnBackground { old = ""; next = ""; repeated = ""; close() }
-    AlertDialog(onDismissRequest = close, title = { Text("修改平台登录密码") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecretField(old, { old = it }, "当前平台密码")
-            SecretField(next, { next = it }, "新平台密码")
-            SecretField(repeated, { repeated = it }, "再次输入新平台密码")
-            Text("新密码为 8–256 字节，两次输入必须一致。操作成功后其他会话被注销；网络中断时请保留新旧密码。")
-        }
-    }, confirmButton = { TextButton({ val current = old; val value = next; old = ""; next = ""; repeated = ""; confirm(current, value) },
-        enabled = !busy && validLoginPassword(old) && validLoginPassword(next) && next == repeated) { Text("确认修改密码") } },
-        dismissButton = { TextButton(close) { Text("取消") } })
-}
-
-@Composable internal fun AccountRecoveryDialog(busy: Boolean, close: () -> Unit, confirm: (String, String, Boolean) -> Unit) {
-    var code by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var repeated by remember { mutableStateOf("") }
-    var agreed by remember { mutableStateOf(false) }
-    CloseOnBackground { code = ""; password = ""; repeated = ""; agreed = false; close() }
-    AlertDialog(onDismissRequest = close, title = { Text("用账号恢复码恢复") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("使用已填写的服务地址和平台账号。此操作消耗一个恢复码，重设平台密码，撤销全部旧设备和会话，并授权本机为管理设备。仍需保险库密码或恢复密钥才能解密数据。")
-            SecretField(code, { code = it }, "账号恢复码 ABAC1")
-            SecretField(password, { password = it }, "恢复后的平台密码")
-            SecretField(repeated, { repeated = it }, "再次输入恢复后的平台密码")
-            AuthCheckRow(agreed, { agreed = it }, "确认撤销全部旧设备和会话")
-        }
-    }, confirmButton = { TextButton({ val material = code.trim(); val next = password; code = ""; password = ""; repeated = ""; confirm(material, next, agreed) },
-        enabled = !busy && agreed && code.trim().matches(Regex("ABAC1-[A-Za-z0-9_-]{22}")) && validLoginPassword(password) && password == repeated) { Text("确认恢复账号") } },
-        dismissButton = { TextButton(close) { Text("取消") } })
 }

@@ -34,7 +34,7 @@ class BackupScreenTest {
         compose.onNodeWithTag("backup").performScrollToNode(hasText("解密并预览文件"))
         compose.onNodeWithText("解密并预览文件").performClick()
         compose.onNode(isToggleable() and hasAnyAncestor(isDialog())).performClick()
-        compose.onNodeWithText("保险库恢复密钥 ABR1").performTextInput(key)
+        compose.onNodeWithText("紧急恢复码").performTextInput(key)
         compose.onNodeWithText("解密", useUnmergedTree = true).performClick()
         compose.waitUntil(15000) { !fixture.backupState().busy && fixture.backupState().preview != null }
     }
@@ -46,13 +46,13 @@ class BackupScreenTest {
             compose.onNodeWithContentDescription("账号与设备").performClick()
             compose.onNodeWithTag("security").performScrollToNode(hasText("备份与保险库"))
             compose.onNodeWithText("备份与保险库").performClick()
-            compose.onNodeWithTag("backup").performScrollToNode(hasText("更换保险库密码"))
-            compose.onNodeWithText("更换保险库密码").performClick()
-            compose.onNodeWithText("新保险库密码").performTextInput("AuthBox UI new vault password")
-            compose.onNodeWithText("再次输入新保险库密码").performTextInput("different")
-            compose.onNodeWithText("确认更换保险库密码").assertIsNotEnabled()
-            compose.onNodeWithText("再次输入新保险库密码").performTextReplacement("AuthBox UI new vault password")
-            compose.onNodeWithText("确认更换保险库密码").performClick()
+            compose.onNodeWithTag("backup").performScrollToNode(hasText("更换主密码"))
+            compose.onNodeWithText("更换主密码").performClick()
+            compose.onNodeWithText("新主密码").performTextInput("AuthBox UI new vault password")
+            compose.onNodeWithText("再次输入新主密码").performTextInput("different")
+            compose.onNodeWithText("确认更换主密码").assertIsNotEnabled()
+            compose.onNodeWithText("再次输入新主密码").performTextReplacement("AuthBox UI new vault password")
+            compose.onNodeWithText("确认更换主密码").performClick()
             compose.waitUntil(15000) { !fixture.state().busy && fixture.state().pending }
             val monitor = picker(Intent.ACTION_CREATE_DOCUMENT, "output")
             try {
@@ -79,8 +79,7 @@ class BackupScreenTest {
         prepareBackupProvider()
         try {
             UiFixture(compose).use { fixture ->
-                fixture.waitText("备份与保险库")
-                compose.onNodeWithText("备份与保险库").performClick()
+                fixture.openFiles()
                 chooseAndPreview(fixture, fixture.input.getString("recoveryKey"))
                 compose.onNodeWithTag("backup").performScrollToNode(hasText("确认保存离线副本"))
                 compose.onNodeWithText("确认保存离线副本").performClick()

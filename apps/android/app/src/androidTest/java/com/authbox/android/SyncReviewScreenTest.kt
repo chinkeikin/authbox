@@ -55,7 +55,7 @@ class SyncReviewScreenTest {
         return api
     }
     private fun decrypt(fixture: UiFixture) {
-        compose.onNodeWithText("最新云端密码或恢复密钥").performTextInput(fixture.input.getString("password"))
+        compose.onNodeWithText("最新云端密码或紧急恢复码").performTextInput(fixture.input.getString("password"))
         compose.onNodeWithText("解密并比较").performClick()
         compose.waitUntil(15000) { !fixture.state().busy && fixture.state().review != null }
         compose.onNodeWithText("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", substring = true).assertDoesNotExist()
@@ -118,7 +118,7 @@ class SyncReviewScreenTest {
             api.beforeHead = { entered.countDown(); check(release.await(20, TimeUnit.SECONDS)) }
             try {
                 compose.onNodeWithText("比较本地与云端").performClick()
-                compose.onNodeWithText("最新云端密码或恢复密钥").performTextInput(fixture.input.getString("password"))
+                compose.onNodeWithText("最新云端密码或紧急恢复码").performTextInput(fixture.input.getString("password"))
                 compose.onNodeWithText("解密并比较").performClick()
                 compose.waitUntil(10000) { entered.count == 0L }
                 fixture.shell("input keyevent 3")

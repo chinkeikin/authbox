@@ -74,7 +74,7 @@ class OfflineVaultStore(context: Context, namespace: String = "authbox.offline.v
     }
 
     @Synchronized fun rewrap(secret: String, purpose: String, saved: Boolean = true) {
-        require(purpose != "recovery" || saved) { "请先离线保存新保险库恢复密钥" }
+        require(purpose != "recovery" || saved) { "请先离线保存新紧急恢复码" }
         val current = requireNotNull(opened) { "请先解锁离线保险库" }
         val value = VaultCrypto.rewrap(current, secret, purpose, current.snapshot.getLong("revision") + 1)
         val next = VaultCrypto.inspect(value)

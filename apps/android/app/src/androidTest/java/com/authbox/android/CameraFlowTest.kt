@@ -25,8 +25,7 @@ class CameraFlowTest {
             compose.waitUntil(15000) { compose.onAllNodesWithText("相机已就绪，请对准二维码").fetchSemanticsNodes().isNotEmpty() ||
                 fixture.state().importPreview.rows.isNotEmpty() }
             compose.waitUntil(300000) { fixture.state().importPreview.rows.isNotEmpty() }
-            compose.onNodeWithTag("accounts").performScrollToNode(hasText("查看并确认导入"))
-            compose.onNodeWithText("查看并确认导入").performClick()
+            compose.waitUntil(10000) { compose.onAllNodesWithText("确认保存导入").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("AuthBox Camera", substring = true).assertExists()
             compose.onNodeWithText("确认保存导入").assertIsEnabled().performClick()
             compose.waitUntil(15000) { !fixture.state().busy && fixture.state().importPreview.rows.isEmpty() }

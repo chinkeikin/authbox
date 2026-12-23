@@ -46,8 +46,8 @@ internal class QuickUnlockStore(context: Context, private val namespace: String)
     }.getOrDefault(false)
     fun disable() { box.delete("quick-unlock"); if (keys.containsAlias(alias)) keys.deleteEntry(alias) }
     fun prepare(binding: JSONObject, vmk: ByteArray? = null): QuickUnlockRequest {
-        if (Build.VERSION.SDK_INT < 30) throw IllegalArgumentException("系统便捷解锁需要 Android 11 或以上，请使用保险库密码")
-        require(keyguard.isDeviceSecure) { "请先设置系统安全锁屏，保险库密码可继续使用" }
+        if (Build.VERSION.SDK_INT < 30) throw IllegalArgumentException("系统便捷解锁需要 Android 11 或以上，请使用主密码")
+        require(keyguard.isDeviceSecure) { "请先设置系统安全锁屏，主密码可继续使用" }
         val enabling = vmk != null
         if (enabling && !keys.containsAlias(alias)) {
             KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
