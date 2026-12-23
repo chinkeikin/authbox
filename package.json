@@ -54,6 +54,7 @@
     "test:api": "node tools/api/run-local.mjs",
     "test:api:google": "node tools/api/run-google-local.mjs",
     "build:api": "node tools/api/build.mjs",
+    "deploy:api": "node --use-env-proxy --env-file=.env.cloudflare --env-file=.env.google tools/api/deploy-production.mjs",
     "verify:api:production": "node tools/api/check-production.mjs",
     "verify:api:cloud": "node --use-env-proxy --env-file=.env.cloudflare tools/api/run-cloud.mjs",
     "verify:api:google:cloud": "node --use-env-proxy --env-file=.env.cloudflare --env-file=.env.google tools/api/run-cloud.mjs --google"

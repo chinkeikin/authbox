@@ -24,6 +24,10 @@ node node_modules/wrangler/bin/wrangler.js deploy --dry-run --config services/ap
 
 仓库配置使用占位 API origin，禁止 workers.dev/预览 URL，注册邀请默认空；没有配置正式域名或自动部署。正式部署还需要确定域名、客户端 origin 和初始化材料，不与构建或 Git push 混为一项操作。
 
+## 正式部署
+
+`npm run deploy:api -- --host=<域名>` 构建并检查正式包，生成被忽略的 `.cache/api/production/wrangler.json`（自定义域名、`API_ORIGIN`、Google 客户端 ID），用 Wrangler 部署，再把 Google 客户端密钥和注册邮箱白名单写为密文，最后检查 `/health` 和 Google 状态。加 `--dry-run` 只打包不上线。需要本机忽略的 `.env.cloudflare` 和 `.env.google`；Google 后台需先登记 `https://<域名>/v1/auth/google/callback`。脚本不创建邀请码，不改套餐。
+
 ## 配置
 
 | 配置 | 要求 |
