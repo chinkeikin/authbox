@@ -33,6 +33,8 @@ export class InstallationStore {
     this.invites = JSON.parse(env.REGISTRATION_INVITE_HASHES ?? '[]');
     if (!Array.isArray(this.invites) || this.invites.length > 16 || new Set(this.invites).size !== this.invites.length) throw new Error('Invalid invite configuration');
     for (const hash of this.invites) unbase64url(hash, 32);
+    this.googleEmails = JSON.parse(env.GOOGLE_REGISTRATION_EMAILS ?? '[]');
+    if (!Array.isArray(this.googleEmails) || this.googleEmails.length > 16 || this.googleEmails.some((email) => typeof email !== 'string' || email !== email.toLowerCase())) throw new Error('Invalid Google registration configuration');
     this.sql.exec(schema);
     this.google = new GoogleFlows(this);
     if (this.sql.exec('SELECT version FROM app_meta').toArray().some((row) => row.version !== 1)) throw new Error('Unsupported database version');
@@ -255,7 +257,7 @@ export class InstallationStore {
   async publicGoogle(request, url) {
     const path = url.pathname;
     if (path === '/v1/auth/google/status' && request.method === 'GET' && !url.search) return json({ enabled: Boolean(this.google.provider) });
-    need(['/v1/auth/google/start', '/v1/auth/google/complete'].includes(path), 404, 'not_found');
+    need(['/v1/auth/google/start', '/v1/auth/google/identify', '/v1/auth/google/register', '/v1/auth/google/complete'].includes(path), 404, 'not_found');
     need(request.method === 'POST' && !url.search, 405, 'method_not_allowed');
     need(this.google.provider, 503, 'google_unavailable');
     const body = await readJson(request);
@@ -269,27 +271,38 @@ export class InstallationStore {
       if (body.publicKey) await input(() => crypto.subtle.importKey('jwk', body.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']));
       return json(await this.google.begin('login', null, body.deviceName, body.publicKey === null ? null : canonical(body.publicKey)));
     }
+    if (path === '/v1/auth/google/register') return this.googleRegister(request, body);
     const existing = Object.hasOwn(body ?? {}, 'deviceId');
+    const keyed = path === '/v1/auth/google/complete' && !existing && Object.hasOwn(body ?? {}, 'publicKey');
     await input(() => {
-      fields(body, existing ? ['flowId', 'clientProof', 'username', 'deviceId', 'proof'] : ['flowId', 'clientProof']);
+      fields(body, existing && path === '/v1/auth/google/complete' ? ['flowId', 'clientProof', 'username', 'deviceId', 'proof']
+        : keyed ? ['flowId', 'clientProof', 'publicKey'] : ['flowId', 'clientProof']);
       if (existing) { username(body.username); uuid(body.deviceId); }
+      if (keyed) publicDeviceKey(body.publicKey);
     });
+    if (keyed) await input(() => crypto.subtle.importKey('jwk', body.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']));
     const flow = await this.google.find(body, 'login');
     this.rate([[`google:poll:${flow.id}`, 30]]);
     if (flow.status === 'pending' || flow.status === 'exchanging') return json({ status: 'pending' }, 202);
     need(flow.status === 'ready', 401, 'google_authorization_failed');
     const user = this.one(`SELECT u.* FROM users u JOIN google_identities g ON g.user_id = u.id
       WHERE g.issuer = ? AND g.subject = ? AND g.bound_at <= ?`, flow.issuer, flow.subject, flow.created_at);
+    if (path === '/v1/auth/google/identify') {
+      return json({ status: 'ready', email: flow.email, username: user?.username ?? null,
+        allowed: Boolean(user) || this.googleEmails.includes(flow.email?.toLowerCase()) });
+    }
     need(user, 401, 'google_not_linked');
+    need(!keyed || flow.public_key === null, 400, 'invalid_request');
     let device;
     let proof;
     if (existing) {
       device = this.one('SELECT * FROM devices WHERE id = ? AND user_id = ? AND revoked = 0', body.deviceId, user.id);
-      need(user.username === body.username && device?.public_key && device.public_key === flow.public_key, 401, 'invalid_credentials');
+      need(user.username === body.username && device?.public_key && (flow.public_key === null || device.public_key === flow.public_key), 401, 'invalid_credentials');
       const context = { username: body.username, deviceId: body.deviceId, flowId: body.flowId };
       proof = await this.proof(body.proof, { subject: user.username, deviceId: device.id, sessionId: '',
         operation: 'auth.google-device-login', requestHash: await requestHash(context) }, JSON.parse(device.public_key));
-    } else device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: flow.public_key ? JSON.parse(flow.public_key) : null, role: 'reader' };
+    } else if (keyed) device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: body.publicKey, role: 'manager' };
+    else device = { id: crypto.randomUUID(), name: flow.device_name, publicKey: flow.public_key ? JSON.parse(flow.public_key) : null, role: 'reader' };
     const session = await this.newSession(user.id, device.id);
     this.ctx.storage.transactionSync(() => {
       this.google.consume(flow);
@@ -299,6 +312,35 @@ export class InstallationStore {
       this.sql.exec('INSERT INTO google_sessions VALUES (?)', session.id);
     });
     return json(this.sessionResponse(user, device, session));
+  }
+
+  async googleRegister(request, body) {
+    await this.limitAuth(request, 'google:register');
+    await input(() => { fields(body, ['flowId', 'clientProof', 'username', 'device', 'recoveryHashes', 'backup']);
+      username(body.username); deviceInput(body.device); validateRecoveryHashes(body.recoveryHashes); });
+    const flow = await this.google.find(body, 'login');
+    need(flow.status === 'ready' && flow.email, 401, 'google_authorization_failed');
+    need(this.googleEmails.includes(flow.email.toLowerCase()), 403, 'google_not_allowed');
+    const backup = await input(() => validateCommit({ operationId: body.device.id, baseRevision: 0, restoredIds: [], backup: body.backup }));
+    const transition = await input(() => validateTransition(undefined, backup));
+    need(!this.one('SELECT user_id FROM google_identities WHERE issuer = ? AND subject = ?', flow.issuer, flow.subject), 409, 'google_already_linked');
+    need(!this.one('SELECT id FROM users WHERE username = ? OR vault_id = ?', body.username, backup.vaultId), 409, 'account_exists');
+    const hash = await hashPassword(base64url(randomBytes(32)));
+    const user = { id: crypto.randomUUID(), username: body.username, vault_id: backup.vaultId, revision: 0 };
+    const session = await this.newSession(user.id, body.device.id);
+    const signatures = await this.snapshotPlan(backup);
+    this.ctx.storage.transactionSync(() => {
+      this.google.consume(flow);
+      need(this.count('SELECT COUNT(*) AS n FROM users') < 16, 507, 'account_capacity');
+      this.sql.exec('INSERT INTO users VALUES (?,?,?,?,0,1)', user.id, body.username, hash, backup.vaultId);
+      this.addDevice(user.id, body.device, 'manager');
+      this.saveRecovery(user.id, body.recoveryHashes);
+      this.saveSnapshot(user, backup, body.backup, signatures, transition);
+      this.saveSession(session);
+      this.sql.exec('INSERT INTO google_identities VALUES (?, ?, ?, ?, ?)', user.id, flow.issuer, flow.subject, flow.email, this.now());
+      this.sql.exec('INSERT INTO google_sessions VALUES (?)', session.id);
+    });
+    return json(this.sessionResponse(user, { id: body.device.id, role: 'manager' }, session), 201);
   }
 
   async accountGoogle(request, url, principal) {

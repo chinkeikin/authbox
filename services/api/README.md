@@ -32,6 +32,7 @@ node node_modules/wrangler/bin/wrangler.js deploy --dry-run --config services/ap
 | API_ORIGIN | 唯一 HTTPS origin，无路径、尾斜杠或凭据，绑定域名必须匹配 |
 | CLIENT_ORIGINS | JSON 字符串数组，明确允许的 HTTPS/Chrome 扩展 origin；默认空，原生客户端可不发送 Origin |
 | REGISTRATION_INVITE_HASHES | 最多 16 个不同的 32 字节 SHA256，无填充 base64url；对应邀请原码必须是独立随机 32 字节的 base64url，只通过安全渠道交给首次注册端 |
+| GOOGLE_REGISTRATION_EMAILS | 可选。JSON 字符串数组，最多 16 个小写邮箱；只有这些已验证的 Google 邮箱可以用 Google 身份直接注册。默认空，即不开放 Google 注册 |
 
 不要将 Cloudflare API Token 放入应用配置，也不要把注册邀请、平台密码、保险库密码或恢复材料写进仓库。应用不自动更改 Cloudflare 套餐。部署者需保持 Workers Free；同一账户若为其他项目升级套餐，计费规则需重新检查。
 
@@ -55,6 +56,9 @@ HTTP 请求体上限为 2 MiB + 16 KiB，在线 backup 字符串的 UTF8 上限�
 | POST /v1/auth/device-login | username、password、deviceId、proof；必须持有已登记设备私钥 |
 | POST /v1/auth/recover | username、code、password、device、proof；password 为新的平台密码 |
 | POST /v1/auth/refresh | refreshToken |
+| POST /v1/auth/google/identify | flowId、clientProof；授权完成后返回 email、username（未注册为 null）和 allowed，不消费授权 |
+| POST /v1/auth/google/register | flowId、clientProof、username、device、recoveryHashes、backup；邮箱须在 GOOGLE_REGISTRATION_EMAILS 内。同一事务创建账号、首个 manager 设备并绑定该 Google 身份；平台密码由服务端随机生成并丢弃，密码登录不可用 |
+| POST /v1/auth/google/complete | flowId、clientProof；可加 publicKey（新设备登记为 manager），或加 username、deviceId、proof（已登记设备）；都不加时签发 reader 会话 |
 | POST /v1/auth/logout | 空对象或空体，注销当前访问令牌所属会话 |
 | POST /v1/challenges | operation、requestHash，仅 manager；password.change 使用单独 prepare |
 | POST /v1/vault/commit | payload = {operationId, baseRevision, restoredIds, backup}、proof |

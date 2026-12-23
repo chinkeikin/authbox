@@ -13,6 +13,7 @@ const rotationMode = process.argv.includes('--android-rotation');
 const chromeMode = process.argv.includes('--chrome');
 const androidMode = process.argv.includes('--android') || rotationMode;
 const googleMode = process.argv.includes('--google');
+const holdMode = googleMode && process.argv.includes('--hold');
 assert.ok([chromeMode, androidMode, googleMode].filter(Boolean).length <= 1, 'Select only one client probe');
 const storeClass = googleMode ? 'InstallationStore' : 'FixtureStore';
 const googleClientId = googleMode ? process.env.GOOGLE_OAUTH_CLIENT_ID ?? '' : '';
@@ -113,7 +114,8 @@ function uploadForm(bundle, { cleanup = false, migrate = false } = {}) {
       { name: 'CLIENT_ORIGINS', type: 'plain_text', text: JSON.stringify(['https://client.example.invalid', ...(chromeOrigin ? [chromeOrigin] : [])]) },
       { name: 'FIXTURE_EXPIRES_AT', type: 'plain_text', text: String(Date.now() + 1800000) },
       { name: 'INSTALLATION', type: 'durable_object_namespace', class_name: storeClass },
-      ...(googleMode ? [{ name: 'GOOGLE_OAUTH_CLIENT_ID', type: 'plain_text', text: googleClientId },
+      ...(googleMode ? [{ name: 'GOOGLE_REGISTRATION_EMAILS', type: 'secret_text', text: process.env.GOOGLE_REGISTRATION_EMAILS ?? '[]' },
+        { name: 'GOOGLE_OAUTH_CLIENT_ID', type: 'plain_text', text: googleClientId },
         { name: 'GOOGLE_OAUTH_CLIENT_SECRET', type: 'secret_text', text: googleClientSecret }] : []),
     ],
     ...(migrate ? { migrations: { new_tag: 'authbox-probe-v1', steps: [{ new_sqlite_classes: [storeClass] }] } } : {}),
@@ -225,6 +227,11 @@ async function verify() {
     assert.ok(attempt < 60, 'Custom domain failed to become consistently ready');
     await delay(2000);
   }
+  if (holdMode) {
+    await writeFile('.cache/api/cloud/google-hold-invites.json', `${JSON.stringify({ origin: `https://${hostname}`, invites }, null, 2)}\n`);
+    report.held = true; report.runtimeChecksPassed = true;
+    return;
+  }
   if (googleMode) {
     const { runGoogleCloud } = await import('./run-google-cloud.mjs');
     const result = await runGoogleCloud({ origin: `https://${hostname}`, invite: invites[0] });
@@ -294,7 +301,7 @@ try {
     try { await api(`${path}/tails/${tailId}`, { method: 'DELETE', allowedStatuses: [404] }); }
     catch (error) { report.tailCleanupError = redact(error.message); }
   }
-  if (uploaded) {
+  if (uploaded && !(holdMode && !failure)) {
     try {
       const settings = await ownedSettings(true);
       if (settings) {

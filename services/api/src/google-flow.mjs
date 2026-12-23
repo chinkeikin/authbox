@@ -7,6 +7,7 @@ const ttl = 10 * 60 * 1000;
 const randomToken = () => base64url(randomBytes(32));
 const digest = (token) => sha256(utf8(token));
 const browserCookie = (state) => '__Host-authbox-google-' + state;
+const appReturn = 'authbox://google/return';
 
 const responseHeaders = {
   'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
@@ -107,6 +108,8 @@ export class GoogleFlows {
     if (url.pathname === googleCallbackPath) return this.callback(request, url);
     if (url.pathname === `${prefix}/authorize`) return this.authorize(url);
     need(!url.search, 400, 'invalid_request');
-    return new Response('请返回 AuthBox 查看 Google 授权结果。', { headers: { ...responseHeaders, 'Content-Type': 'text/plain; charset=utf-8' } });
+    const app = /Android/.test(request.headers.get('User-Agent') ?? '');
+    return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${app ? `<meta http-equiv="refresh" content="0;url=${appReturn}">` : ''}<title>AuthBox</title><h2>请返回 AuthBox 查看 Google 授权结果。</h2>${app ? `<p><a href="${appReturn}">返回 AuthBox</a></p>` : ''}`,
+      { headers: { ...responseHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
   }
 }
