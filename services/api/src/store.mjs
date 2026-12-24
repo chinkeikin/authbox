@@ -247,8 +247,7 @@ export class InstallationStore {
       await input(() => { fields(body.payload, ['id', 'name', 'hash']); uuid(body.payload.id); deviceName(body.payload.name); unbase64url(body.payload.hash, 32); });
       return json(await this.managed(principal, operation, body, () => {
         need(!this.one('SELECT id FROM backup_readers WHERE id = ? OR token_hash = ?', body.payload.id, body.payload.hash), 409, 'backup_reader_exists');
-        need(this.count('SELECT COUNT(*) AS n FROM backup_readers WHERE user_id = ? AND revoked = 0', principal.user_id) < 4
-          && this.count('SELECT COUNT(*) AS n FROM backup_readers WHERE user_id = ?', principal.user_id) < 64, 409, 'backup_reader_limit');
+        need(this.count('SELECT COUNT(*) AS n FROM backup_readers WHERE user_id = ? AND revoked = 0', principal.user_id) < 4, 409, 'backup_reader_limit');
         this.sql.exec('INSERT INTO backup_readers VALUES (?,?,?,?,?,0)', body.payload.id, principal.user_id, body.payload.name, body.payload.hash, this.now());
         return { issued: true };
       }));
@@ -256,7 +255,7 @@ export class InstallationStore {
     if (operation === 'backup.revoke') {
       await input(() => { fields(body.payload, ['id']); uuid(body.payload.id); });
       return json(await this.managed(principal, operation, body, () => {
-        const changed = this.sql.exec('UPDATE backup_readers SET revoked = 1 WHERE id = ? AND user_id = ? AND revoked = 0 RETURNING id', body.payload.id, principal.user_id).toArray();
+        const changed = this.sql.exec('DELETE FROM backup_readers WHERE id = ? AND user_id = ? RETURNING id', body.payload.id, principal.user_id).toArray();
         need(changed.length === 1, 404, 'backup_reader_not_found');
         return { revoked: true };
       }));
@@ -533,7 +532,7 @@ export class InstallationStore {
       this.unlinkGoogle(user.id);
       this.sql.exec('UPDATE sessions SET revoked = 1 WHERE user_id = ?', user.id);
       this.sql.exec('UPDATE devices SET revoked = 1 WHERE user_id = ?', user.id);
-      this.sql.exec('UPDATE backup_readers SET revoked = 1 WHERE user_id = ?', user.id);
+      this.sql.exec('DELETE FROM backup_readers WHERE user_id = ?', user.id);
       this.addDevice(user.id, body.device, 'manager');
       this.saveSession(session);
       this.consume(proof);
@@ -626,7 +625,7 @@ export class InstallationStore {
     }
     if (path === '/v1/backup/readers') {
       this.permit(principal, 'device.list'); need(!url.search, 400, 'invalid_query');
-      return json({ readers: this.sql.exec('SELECT id,name,created_at AS createdAt,revoked FROM backup_readers WHERE user_id = ? ORDER BY created_at DESC, id', principal.user_id).toArray() });
+      return json({ readers: this.sql.exec('SELECT id,name,created_at AS createdAt,revoked FROM backup_readers WHERE user_id = ? AND revoked = 0 ORDER BY created_at DESC, id', principal.user_id).toArray() });
     }
     need(['/v1/vault/head', '/v1/vault/snapshot', '/v1/vault/changes', '/v1/vault/history', '/v1/vault/retired'].includes(path), 404, 'not_found');
     this.permit(principal, 'vault.read');

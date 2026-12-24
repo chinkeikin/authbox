@@ -231,6 +231,7 @@ export async function runApiSuite(dispatch, { origin, fixtureToken, invites, onC
   await call('backup-wrong-secret', '/v1/backup/manifest', { token: `ab1b.${backupReader}.${base64url(randomBytes(32))}`, expected: 401 });
   assert.deepEqual((await call('backup-readers', '/v1/backup/readers', { token: managerToken })).value.readers.map((row) => [row.id, row.name, row.revoked]), [[backupReader, 'Synthetic NAS', 0]]);
   await managed('backup-revoke', '/v1/backup/readers/revoke', 'backup.revoke', { id: backupReader }, manager, managerToken);
+  assert.deepEqual((await call('backup-readers-after-revoke', '/v1/backup/readers', { token: managerToken })).value.readers, []);
   await managed('backup-revoke-repeat', '/v1/backup/readers/revoke', 'backup.revoke', { id: backupReader }, manager, managerToken, 404);
   await call('backup-revoked-denied', '/v1/backup/manifest', { token: backupToken, expected: 401 });
   await clock();
