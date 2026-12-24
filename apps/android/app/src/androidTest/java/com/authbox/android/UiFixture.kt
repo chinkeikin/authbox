@@ -54,7 +54,6 @@ internal class UiFixture(private val compose: ComposeTestRule, withVault: Boolea
         instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
     fun openAddMenu() {
-        compose.onNodeWithTag("accounts").performScrollToNode(hasTestTag("add-account"))
         compose.onNodeWithTag("add-account").performClick()
     }
 

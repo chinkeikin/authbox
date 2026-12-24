@@ -22,7 +22,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -45,11 +47,10 @@ import org.json.JSONObject
 internal enum class ImportPanel { Methods, Preview }
 
 @Composable internal fun VaultManagementScreen(state: ScreenState, onLock: () -> Unit, onSync: () -> Unit,
-    edit: ((MutableList<VaultEntity>) -> Unit) -> Unit, onSettings: (() -> Unit)? = null, settingsLabel: String = "账号与设备",
+    edit: ((MutableList<VaultEntity>) -> Unit) -> Unit, onSettings: (() -> Unit)? = null, settingsLabel: String = "账号与设备", avatar: String = "",
     onReview: (() -> Unit)? = null, onInteraction: ((Boolean) -> Unit)? = null,
     importContent: (@Composable (ImportPanel?, () -> Unit, () -> Unit) -> Unit)? = null) {
     var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<String?>(null) }
     var tag by remember { mutableStateOf<String?>(null) }
     var favorites by remember { mutableStateOf(false) }
@@ -63,7 +64,6 @@ internal enum class ImportPanel { Methods, Preview }
     var trashTargets by remember { mutableStateOf(emptySet<String>()) }
     val confirmTrash = trashTargets.isNotEmpty()
     var purgeTargets by remember { mutableStateOf(emptySet<String>()) }
-    var menu by remember { mutableStateOf(false) }
     var syncStatus by remember { mutableStateOf(false) }
     var importPanel by remember { mutableStateOf<ImportPanel?>(null) }
     val interacting = adding || accountEditor != null || categories || bulk || confirmTrash || purgeTargets.isNotEmpty() || selecting || importPanel != null
@@ -107,9 +107,6 @@ internal enum class ImportPanel { Methods, Preview }
     val canManage = state.role == "manager" || state.role == "offline"
     val editable = canManage && state.canEdit && !state.busy
     val showAdd = canManage && !selecting && !trash
-    val countRowVisible by remember(listState) { derivedStateOf {
-        listState.layoutInfo.visibleItemsInfo.any { it.key == "count" }
-    } }
     val openAdd: () -> Unit = {
         onInteraction?.invoke(true)
         if (importContent == null) adding = true else importPanel = ImportPanel.Methods
@@ -117,7 +114,7 @@ internal enum class ImportPanel { Methods, Preview }
     val clearSelection = { selecting = false; selected = emptySet<String>() }
     val switchTrash = {
         trash = !trash
-        group = null; tag = null; query = ""; searching = false; favorites = false
+        group = null; tag = null; query = ""; favorites = false
         clearSelection()
     }
     LaunchedEffect(groups, tags) {
@@ -127,60 +124,74 @@ internal enum class ImportPanel { Methods, Preview }
     LaunchedEffect(accounts) { selected = selected.intersect(accounts.map { it.id }.toSet()) }
     BackHandler(enabled = selecting || trash) { if (selecting) clearSelection() else switchTrash() }
     val compact = LocalConfiguration.current.screenHeightDp < 430
-    val narrowHeader = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 250f
+    val colors = MaterialTheme.colorScheme
+    val keyboard = LocalSoftwareKeyboardController.current
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val pick: (() -> Unit) -> Unit = { action -> scope.launch { drawer.close() }; action() }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
+        ModalDrawerSheet(Modifier.widthIn(max = 300.dp)) {
+            Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 16.dp)) {
+                Row(Modifier.padding(start = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AuthBrand(size = 40.dp)
+                    Column {
+                        Text("AuthBox", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(when (state.role) { "offline" -> "本机离线副本"; "reader" -> "只读保险库"; else -> "我的保险库" },
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    }
+                }
+                if (canManage) {
+                    DrawerRow("分组与标签", AppGlyph.Folder, editable) { pick { onInteraction?.invoke(true); categories = true } }
+                    DrawerRow("批量选择", AppGlyph.Check, editable && accounts.isNotEmpty()) { pick { onInteraction?.invoke(true); selecting = true } }
+                }
+                DrawerRow(if (trash) "验证码" else "回收站", if (trash) AppGlyph.Vault else AppGlyph.History) { pick { switchTrash() } }
+                if (state.role != "offline") DrawerRow("同步状态", AppGlyph.Sync) { pick { syncStatus = true } }
+                if (onReview != null && state.role == "manager") DrawerRow("冲突与历史", AppGlyph.History, !state.busy) { pick(onReview) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                DrawerRow("锁定", AppGlyph.Lock) { pick(onLock) }
+            }
+        }
+    }) {
     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (!narrowHeader) AuthBrand(size = 40.dp)
-                val attention = state.role != "offline" && (state.autoSync.needsAttention || state.hasReview || state.conflict)
-                val statusModifier = if (attention) Modifier.clickable(role = Role.Button, onClickLabel = "查看同步状态") {
-                    if ((state.hasReview || state.conflict) && onReview != null) onReview() else syncStatus = true
-                } else Modifier
-                Column(Modifier.weight(1f).then(statusModifier).padding(horizontal = 10.dp)) {
-                    Text(if (trash) "回收站" else "验证码", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(when {
-                        attention -> "同步待处理"
-                        state.role == "offline" -> "本机离线副本"
-                        state.role == "reader" -> "只读保险库"
-                        else -> "我的保险库"
-                    }, style = MaterialTheme.typography.labelMedium, color = if (attention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton({ searching = !searching; if (!searching) query = "" }) { AuthGlyph(AppGlyph.Search, description = if (searching) "关闭搜索" else "搜索") }
-                if (onSettings != null) IconButton(onSettings) { AuthGlyph(AppGlyph.Settings, description = settingsLabel) }
-                Box {
-                    IconButton({ menu = true }) { AuthGlyph(AppGlyph.More, description = "保险库菜单") }
-                    DropdownMenu(menu, { menu = false }) {
-                        if (showAdd && !countRowVisible) DropdownMenuItem(text = { Text("添加账号") }, leadingIcon = { AuthGlyph(AppGlyph.Add) },
-                            enabled = editable, onClick = { menu = false; openAdd() })
-                        if (canManage) {
-                            DropdownMenuItem(text = { Text("分组与标签") }, leadingIcon = { AuthGlyph(AppGlyph.Folder) },
-                                enabled = editable, onClick = { menu = false; onInteraction?.invoke(true); categories = true })
-                            DropdownMenuItem(text = { Text("批量选择") }, leadingIcon = { AuthGlyph(AppGlyph.Check) },
-                                enabled = editable && accounts.isNotEmpty(), onClick = { menu = false; onInteraction?.invoke(true); selecting = true })
+            Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).height(52.dp),
+                shape = CircleShape, color = colors.surfaceContainerHigh) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ scope.launch { drawer.open() } }) { AuthGlyph(AppGlyph.Menu, description = "保险库菜单") }
+                    BasicTextField(query, { query = it }, Modifier.weight(1f).testTag("search"), singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text(if (trash) "搜索回收站" else "搜索账号或分组", style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                field()
+                            }
+                        })
+                    if (query.isNotEmpty()) IconButton({ query = "" }) { AuthGlyph(AppGlyph.Close, Modifier.size(20.dp), description = "清除搜索") }
+                    if (onSettings != null) IconButton(onSettings) {
+                        Surface(shape = CircleShape, color = colors.primary, contentColor = colors.onPrimary) {
+                            Box(Modifier.size(32.dp).clearAndSetSemantics { contentDescription = settingsLabel }, contentAlignment = Alignment.Center) {
+                                if (avatar.isEmpty()) AuthGlyph(AppGlyph.User, Modifier.size(18.dp))
+                                else Text(String(Character.toChars(avatar.codePointAt(0))).uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
                         }
-                        DropdownMenuItem(text = { Text(if (trash) "返回验证码" else "回收站") }, leadingIcon = { AuthGlyph(AppGlyph.History) },
-                            onClick = { menu = false; switchTrash() })
-                        if (state.role != "offline") DropdownMenuItem(text = { Text("同步状态") }, leadingIcon = { AuthGlyph(AppGlyph.Sync) },
-                            onClick = { menu = false; syncStatus = true })
-                        if (onReview != null && state.role == "manager") DropdownMenuItem(text = { Text("冲突与历史") },
-                            leadingIcon = { AuthGlyph(AppGlyph.History) }, enabled = !state.busy, onClick = { menu = false; onReview() })
-                        DropdownMenuItem(text = { Text("锁定") }, leadingIcon = { AuthGlyph(AppGlyph.Lock) }, onClick = { menu = false; onLock() })
                     }
                 }
             }
             val filters: @Composable () -> Unit = {
-                VaultFilters(searching, query, { query = it }, group, groupNames, { group = it }, tag, tagNames, { tag = it }, favorites, { favorites = !favorites })
+                VaultFilters(group, groupNames, { group = it }, tag, tagNames, { tag = it }, favorites, { favorites = !favorites })
             }
             if (!compact) filters()
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().testTag("accounts"), state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 96.dp)) {
                     if (compact) item(key = "filters") { filters() }
                     if (state.pending || state.hasReview || state.conflict) item(key = "sync") {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Surface(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), shape = MaterialTheme.shapes.medium, color = colors.secondaryContainer) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                                 Text(if (state.conflict || state.hasReview) "有同步冲突待处理" else "修改已加密保存在本机，等待同步",
                                     style = MaterialTheme.typography.bodyMedium)
@@ -191,7 +202,7 @@ internal enum class ImportPanel { Methods, Preview }
                         }
                     }
                     if (state.autoSync.needsAttention && !state.hasReview && !state.conflict) item(key = "attention") {
-                        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.errorContainer) {
+                        Surface(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), shape = MaterialTheme.shapes.medium, color = colors.errorContainer) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AuthGlyph(AppGlyph.Sync, Modifier.size(18.dp))
@@ -200,36 +211,33 @@ internal enum class ImportPanel { Methods, Preview }
                         }
                     }
                     if (!state.busy && state.message.isNotBlank() && state.message != "操作完成") item(key = "message") {
-                        Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(state.message, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     if (importContent != null && state.importPreview.rows.isNotEmpty()) item(key = "import") {
-                        ImportSummary(state.importPreview) { onInteraction?.invoke(true); importPanel = ImportPanel.Preview }
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            ImportSummary(state.importPreview) { onInteraction?.invoke(true); importPanel = ImportPanel.Preview }
+                        }
                     }
-                    item(key = "count") {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (selecting) "已选择 " + selected.size + " 个" else accounts.size.toString() + " 个账号",
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    if (selecting || trash) item(key = "count") {
+                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (selecting) "已选择 " + selected.size + " 个" else "回收站 · " + accounts.size + " 个",
+                                style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
                             if (selecting) {
                                 TextButton(clearSelection) { Text("取消选择") }
                                 FilledTonalButton({ bulk = true }, enabled = editable && selected.isNotEmpty()) { Text("批量管理") }
-                            } else if (trash) {
+                            } else {
                                 val trashed = storedAccounts.filter { !it.payload.isNull("deletedAt") }.map { it.id }.toSet()
                                 if (canManage && trashed.isNotEmpty()) TextButton({ onInteraction?.invoke(true); purgeTargets = trashed }, enabled = editable,
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("清空回收站") }
+                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("清空回收站") }
                                 TextButton({ switchTrash() }) { Text("返回验证码") }
-                            }
-                            else if (showAdd) Button(openAdd, modifier = Modifier.testTag("add-account"), enabled = editable, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                AuthGlyph(AppGlyph.Add, Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("添加账号")
                             }
                         }
                     }
                     if (accounts.isEmpty()) item(key = "empty") {
                         val filtered = query.isNotBlank() || favorites || group != null || tag != null
-                        Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        Column(Modifier.fillMaxWidth().padding(vertical = 56.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Surface(shape = CircleShape, color = colors.secondaryContainer) {
                                 AuthGlyph(if (filtered) AppGlyph.Search else AppGlyph.Vault, Modifier.padding(15.dp).size(28.dp))
                             }
                             Text(if (filtered) "没有匹配的账号" else if (trash) "回收站为空" else "还没有验证码", style = MaterialTheme.typography.titleMedium)
@@ -238,8 +246,8 @@ internal enum class ImportPanel { Methods, Preview }
                     }
                     items(accounts, key = { it.id }) { entry ->
                         val p = entry.payload
-                        VaultCodeCard(entry, rows[entry.id], time, groupNames[p.optString("groupId")] ?: "未分组",
-                            VaultEditor.tags(p).mapNotNull { tagNames[it] }, trash, canManage, editable, selecting, entry.id in selected,
+                        VaultCodeRow(entry, rows[entry.id], time, (listOfNotNull(groupNames[p.optString("groupId")]) +
+                            VaultEditor.tags(p).mapNotNull { tagNames[it] }.map { "#" + it }).joinToString(" "), trash, canManage, editable, selecting, entry.id in selected,
                             onSelect = { selected = if (entry.id in selected) selected - entry.id else selected + entry.id },
                             onEdit = { onInteraction?.invoke(true); accountEditor = entry },
                             onFavorite = { edit { VaultEditor.bulk(it, setOf(entry.id), favorite = !p.getBoolean("favorite")) } },
@@ -249,9 +257,11 @@ internal enum class ImportPanel { Methods, Preview }
                             onPurge = { onInteraction?.invoke(true); purgeTargets = setOf(entry.id) })
                     }
                 }
-
+                if (showAdd) FloatingActionButton({ if (editable) openAdd() }, Modifier.align(Alignment.BottomEnd).padding(20.dp).testTag("add-account"),
+                    containerColor = colors.primary, contentColor = colors.onPrimary) { AuthGlyph(AppGlyph.Add, description = "添加账号") }
             }
         }
+    }
     }
     if (canManage) importContent?.invoke(importPanel, { importPanel = null }, { importPanel = null; onInteraction?.invoke(true); adding = true })
     if (syncStatus) AlertDialog(onDismissRequest = { syncStatus = false }, title = { Text("同步状态") },
@@ -278,24 +288,36 @@ internal enum class ImportPanel { Methods, Preview }
         dismissButton = { TextButton({ trashTargets = emptySet() }) { Text("取消") } })
 }
 
-@Composable private fun VaultFilters(searching: Boolean, query: String, onQuery: (String) -> Unit,
-    group: String?, groups: Map<String, String>, onGroup: (String?) -> Unit,
+@Composable private fun DrawerRow(title: String, glyph: AppGlyph, enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = CircleShape, color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)) {
+        Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            AuthGlyph(glyph, Modifier.size(22.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall)
+        }
+    }
+}
+
+@Composable private fun VaultFilters(group: String?, groups: Map<String, String>, onGroup: (String?) -> Unit,
     tag: String?, tags: Map<String, String>, onTag: (String?) -> Unit, favorites: Boolean, onFavorites: () -> Unit) {
-    val keyboard = LocalSoftwareKeyboardController.current
     var tagMenu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        val focus = remember { FocusRequester() }
-        if (searching) LaunchedEffect(Unit) { focus.requestFocus() }
-        if (searching) OutlinedTextField(query, onQuery, modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-            label = { Text("搜索账号或分组") }, leadingIcon = { AuthGlyph(AppGlyph.Search) },
-            trailingIcon = if (query.isEmpty()) null else {
-                { IconButton({ onQuery("") }) { AuthGlyph(AppGlyph.Close, description = "清除搜索") } }
-            }, shape = MaterialTheme.shapes.large,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (tags.isNotEmpty()) Box {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).testTag("group-filters"), contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterChip(group == null && !favorites, { onGroup(null); if (favorites) onFavorites() }, label = { Text("全部") }) }
+                item { FilterChip(favorites, onFavorites, label = { Text("收藏") }, leadingIcon = { AuthGlyph(AppGlyph.Star, Modifier.size(16.dp)) }) }
+                items(groups.keys.toList(), key = { it }) { id ->
+                    FilterChip(group == id, { onGroup(if (group == id) null else id) }, label = { Text(groups.getValue(id), maxLines = 1,
+                        modifier = Modifier.widthIn(max = 180.dp), overflow = TextOverflow.Ellipsis) })
+                }
+                if (groups.isNotEmpty()) item { FilterChip(group == "", { onGroup(if (group == "") null else "") }, label = { Text("未分组") }) }
+            }
+            if (tags.isNotEmpty()) Box(Modifier.padding(end = 4.dp)) {
                 IconToggleButton(checked = tag != null, onCheckedChange = { tagMenu = true }) {
-                    AuthGlyph(AppGlyph.Tag, description = if (tag == null) "按标签筛选" else "当前标签 " + tags[tag].orEmpty())
+                    AuthGlyph(AppGlyph.Tag, Modifier.size(20.dp), description = if (tag == null) "按标签筛选" else "当前标签 " + tags[tag].orEmpty())
                 }
                 DropdownMenu(tagMenu, { tagMenu = false }) {
                     DropdownMenuItem(text = { Text("全部标签") }, onClick = { onTag(null); tagMenu = false })
@@ -305,144 +327,71 @@ internal enum class ImportPanel { Methods, Preview }
                     }
                 }
             }
-            androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f).testTag("group-filters"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { FilterChip(group == null, { onGroup(null) }, label = { Text("全部分组") }) }
-                item { FilterChip(favorites, onFavorites, label = { Text("收藏") }, leadingIcon = { AuthGlyph(AppGlyph.Star, Modifier.size(16.dp)) }) }
-                items(groups.keys.toList(), key = { it }) { id ->
-                    FilterChip(group == id, { onGroup(if (group == id) null else id) }, label = { Text(groups.getValue(id), maxLines = 1,
-                        modifier = Modifier.widthIn(max = 180.dp), overflow = TextOverflow.Ellipsis) })
-                }
-                item { FilterChip(group == "", { onGroup(if (group == "") null else "") }, label = { Text("未分组") }) }
-            }
         }
-        tags[tag]?.let { label -> InputChip(true, { onTag(null) }, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        tags[tag]?.let { label -> InputChip(true, { onTag(null) }, modifier = Modifier.padding(horizontal = 16.dp), label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = { AuthGlyph(AppGlyph.Close, Modifier.size(16.dp), description = "清除标签筛选") }) }
     }
 }
 
-@Composable private fun VaultCodeCard(entry: VaultEntity, row: AccountRow?, clock: State<Long>, group: String, tags: List<String>, trash: Boolean,
+@Composable private fun VaultCodeRow(entry: VaultEntity, row: AccountRow?, clock: State<Long>, meta: String, trash: Boolean,
     canManage: Boolean, editable: Boolean, selecting: Boolean, selected: Boolean, onSelect: () -> Unit, onEdit: () -> Unit,
     onFavorite: () -> Unit, onMove: (Int) -> Unit, onTrash: () -> Unit, onRestore: () -> Unit, onPurge: () -> Unit) {
     val p = entry.payload
     val context = LocalContext.current
-    val name = p.getString("name").ifBlank { p.getString("issuer") }.ifBlank { p.getString("account") }
     val account = p.getString("account")
-    val issuer = p.getString("issuer").ifBlank { name }
+    val title = p.getString("name").ifBlank { p.getString("issuer") }
     val favorite = p.getBoolean("favorite")
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().testTag("account-" + entry.id), shape = MaterialTheme.shapes.large,
-        color = colors.surfaceContainerLowest, border = if (selected) BorderStroke(1.5.dp, colors.primary) else null) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            val avatarWidth = if (selecting && canManage) 48.dp else 42.dp
-            val menuWidth = if (canManage && !selecting && !trash) 58.dp else 0.dp
-            val favoriteWidth = if (favorite) 26.dp else 0.dp
-            val titleWidth = maxWidth - avatarWidth - 10.dp - menuWidth - favoriteWidth
-            val separateAccount = titleWidth < 140.dp * LocalDensity.current.fontScale
-            val headerName = if (separateAccount && name == account) p.getString("issuer").takeUnless { it == account }.orEmpty() else name
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (selecting && canManage) Checkbox(selected, { onSelect() }, enabled = editable)
-                    else {
-                        val (background, foreground) = when (Math.floorMod(issuer.hashCode(), 3)) {
-                            0 -> colors.primaryContainer to colors.onPrimaryContainer
-                            1 -> colors.secondaryContainer to colors.onSecondaryContainer
-                            else -> colors.tertiaryContainer to colors.onTertiaryContainer
-                        }
-                        Surface(shape = CircleShape, color = background, contentColor = foreground) {
-                            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                                Text(issuer.takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }.orEmpty(),
-                                    Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        if (headerName.isNotBlank()) Text(headerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (!separateAccount && account.isNotBlank() && name != account) Text(account, style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
-                    }
-                    if (favorite) AuthGlyph(AppGlyph.Star, Modifier.size(16.dp), tint = colors.primary, description = "已收藏")
-                    if (canManage && !selecting && !trash) Box {
-                        IconButton({ menu = true }, enabled = editable) { AuthGlyph(AppGlyph.More, description = "账号操作") }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("编辑") }, leadingIcon = { AuthGlyph(AppGlyph.Edit) }, onClick = { menu = false; onEdit() })
-                            DropdownMenuItem(text = { Text(if (favorite) "取消收藏" else "收藏") }, leadingIcon = { AuthGlyph(AppGlyph.Star) },
-                                onClick = { menu = false; onFavorite() })
-                            DropdownMenuItem(text = { Text("上移") }, onClick = { menu = false; onMove(-1) })
-                            DropdownMenuItem(text = { Text("下移") }, onClick = { menu = false; onMove(1) })
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("移入回收站", color = colors.error) }, onClick = { menu = false; onTrash() })
-                        }
-                    }
-                }
-                if (separateAccount && account.isNotBlank()) {
-                    Text(account, Modifier.fillMaxWidth(), style = if (headerName.isBlank()) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
-                        color = if (headerName.isBlank()) colors.onSurface else colors.onSurfaceVariant)
-                }
-                if (!trash && row != null) VaultCodeValue(row, clock.value) {
-                    if ((context as MainActivity).copyCode(row)) Toast.makeText(context, "验证码已复制", Toast.LENGTH_SHORT).show()
-                }
+    val second = clock.value
+    val current = !trash && row != null && row.currentAt(second)
+    val seconds = if (current) row!!.periodSeconds - second % row.periodSeconds else 0L
+    Column(Modifier.fillMaxWidth().testTag("account-" + entry.id).background(if (selected) colors.primaryContainer.copy(alpha = 0.4f) else androidx.compose.ui.graphics.Color.Transparent)) {
+        Row(Modifier.fillMaxWidth().padding(start = if (selecting && canManage) 8.dp else 20.dp, end = if (canManage && !selecting && !trash) 4.dp else 20.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (selecting && canManage) Checkbox(selected, { onSelect() }, enabled = editable)
+            Column(Modifier.weight(1f).then(if (row != null && !trash) Modifier.testTag("copy-code-" + row.id).clickable(enabled = current && !selecting,
+                role = Role.Button, onClickLabel = "复制验证码") {
+                if ((context as MainActivity).copyCode(row)) Toast.makeText(context, "验证码已复制", Toast.LENGTH_SHORT).show()
+            } else Modifier).padding(vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AuthGlyph(AppGlyph.Folder, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
-                    Text((listOf(group) + tags.map { "#" + it }).joinToString("   "), Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (trash && canManage && !selecting) {
-                        TextButton(onPurge, enabled = editable, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("永久删除") }
-                        TextButton(onRestore, enabled = editable) { Text("恢复账号") }
-                    }
+                    if (title.isNotBlank()) Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                        color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (account.isNotBlank() && account != title) Text(account, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (favorite) AuthGlyph(AppGlyph.Star, Modifier.size(14.dp), tint = colors.primary, description = "已收藏")
+                    if (meta.isNotEmpty()) Text(meta, Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.labelSmall, color = colors.outline,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!trash && row != null) Text(if (current) row.code.chunked(row.code.length / 2).joinToString(" ") else "—", style = MaterialTheme.typography.headlineMedium,
+                    fontSize = 28.sp, color = if (seconds in 1..5) colors.error else colors.primary, maxLines = 1, softWrap = false)
+                if (trash && canManage && !selecting) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onPurge, enabled = editable, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("永久删除") }
+                    TextButton(onRestore, enabled = editable) { Text("恢复账号") }
+                }
+            }
+            if (!trash && row != null) {
+                val timerColor = if (seconds <= 5) colors.error else colors.primary
+                val track = colors.surfaceVariant
+                androidx.compose.foundation.Canvas(Modifier.padding(start = 12.dp).size(22.dp).clearAndSetSemantics { contentDescription = seconds.toString() + " 秒后刷新" }) {
+                    drawCircle(track)
+                    drawArc(timerColor, -90f, -360f * seconds / row.periodSeconds, true)
+                }
+            }
+            if (canManage && !selecting && !trash) Box {
+                IconButton({ menu = true }, enabled = editable) { AuthGlyph(AppGlyph.More, Modifier.size(20.dp), tint = colors.onSurfaceVariant, description = "账号操作") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("编辑") }, leadingIcon = { AuthGlyph(AppGlyph.Edit) }, onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(text = { Text(if (favorite) "取消收藏" else "收藏") }, leadingIcon = { AuthGlyph(AppGlyph.Star) },
+                        onClick = { menu = false; onFavorite() })
+                    DropdownMenuItem(text = { Text("上移") }, onClick = { menu = false; onMove(-1) })
+                    DropdownMenuItem(text = { Text("下移") }, onClick = { menu = false; onMove(1) })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("移入回收站", color = colors.error) }, onClick = { menu = false; onTrash() })
                 }
             }
         }
-    }
-}
-
-@Composable private fun VaultCodeValue(row: AccountRow, second: Long, onCopy: () -> Unit) {
-    val current = row.currentAt(second)
-    val seconds = if (current) row.periodSeconds - second % row.periodSeconds else 0L
-    val displayed = if (current) row.code.chunked(row.code.length / 2).joinToString(" ") else "—"
-    val colors = MaterialTheme.colorScheme
-    val timerColor = if (seconds <= 5) colors.error else colors.primary
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val codeStyle = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = constraints.maxWidth
-        val sample = remember(row.code.length) { "8".repeat(row.code.length).chunked(row.code.length / 2).joinToString(" ") }
-        val (stacked, typeSize) = remember(width, sample, row.periodSeconds, codeStyle, density, measurer) {
-            val timerWidth = maxOf(with(density) { 38.dp.roundToPx() }, measurer.measure(row.periodSeconds.toString(),
-                style = codeStyle.copy(fontSize = 12.sp), softWrap = false).size.width + with(density) { 14.dp.roundToPx() })
-            val copyWidth = with(density) { 27.dp.roundToPx() }
-            val natural = measurer.measure(sample, style = codeStyle, softWrap = false).size.width
-            val stack = natural + copyWidth + timerWidth + with(density) { 8.dp.roundToPx() } > width
-            val available = width - copyWidth - if (stack) 0 else timerWidth + with(density) { 8.dp.roundToPx() }
-            val size = listOf(codeStyle.fontSize, 26.sp, 24.sp, 22.sp, 20.sp, 18.sp).firstOrNull {
-                measurer.measure(sample, style = codeStyle.copy(fontSize = it), softWrap = false).size.width <= available
-            } ?: 18.sp
-            stack to size
-        }
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.weight(1f).testTag("copy-code-" + row.id).clickable(enabled = current, role = Role.Button,
-                    onClickLabel = "复制验证码", onClick = onCopy).heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(displayed, Modifier.weight(1f, fill = false), style = codeStyle.copy(fontSize = typeSize), color = colors.onSurface)
-                    AuthGlyph(AppGlyph.Copy, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
-                }
-                if (!stacked) Box(Modifier.sizeIn(minWidth = 38.dp, minHeight = 38.dp)
-                    .clearAndSetSemantics { contentDescription = seconds.toString() + " 秒后刷新" }, contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(progress = { seconds.toFloat() / row.periodSeconds }, modifier = Modifier.matchParentSize(),
-                        strokeWidth = 2.5.dp, color = timerColor, trackColor = colors.surfaceVariant)
-                    Text(seconds.toString(), Modifier.padding(7.dp), style = MaterialTheme.typography.labelMedium, color = timerColor)
-                }
-            }
-            if (stacked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinearProgressIndicator(progress = { seconds.toFloat() / row.periodSeconds }, Modifier.weight(1f),
-                    color = timerColor, trackColor = colors.surfaceVariant)
-                Text(seconds.toString() + " 秒后刷新", style = MaterialTheme.typography.labelMedium, color = timerColor)
-            }
-        }
+        HorizontalDivider(Modifier.padding(start = 20.dp), color = colors.outlineVariant.copy(alpha = 0.5f))
     }
 }
 

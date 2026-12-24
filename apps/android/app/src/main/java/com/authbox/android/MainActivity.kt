@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
         return
     }
     if (state.unlocked) {
-        VaultManagementScreen(state, model::lock, { model.upload(origin, username) }, { operation -> model.edit(origin, username, operation) }, { settings = true }, onReview = { syncReview = true }, onInteraction = model::setSyncInteraction) { panel, dismissPanel, addManually ->
+        VaultManagementScreen(state, model::lock, { model.upload(origin, username) }, { operation -> model.edit(origin, username, operation) }, { settings = true }, avatar = google.email, onReview = { syncReview = true }, onInteraction = model::setSyncInteraction) { panel, dismissPanel, addManually ->
             ImportControls(state, panel, dismissPanel, addManually, { model.importQr(origin, username, it) }, { activity.expectSystemPrompt(); images.launch("image/*") },
                 { keep, skip -> model.confirmImport(origin, username, keep, skip) }, model::cancelImport, model::setImportInteraction)
         }

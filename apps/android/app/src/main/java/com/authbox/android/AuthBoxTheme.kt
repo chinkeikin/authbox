@@ -91,6 +91,7 @@ internal enum class AppGlyph(val drawing: String) {
     Scan("M3,8V3h5 M16,3h5v5 M21,16v5h-5 M8,21H3v-5 M6,12h12"),
     Image("M3,4h18v16H3z M3,16l5,-5l4,4l3,-3l6,6 M15,8h0.1"),
     Add("M12,5v14 M5,12h14"),
+    Menu("M4,6h16 M4,12h16 M4,18h16"),
     Copy("M9,8h11v13H9z M16,4V3H4v13h1"),
     Search("M3,10a7,7 0,1 0,14 0a7,7 0,1 0,-14 0 M15,15l6,6"),
     Star("M12,3l2.7,5.7l6.3,0.9l-4.5,4.4l1.1,6.2l-5.6,-3l-5.6,3l1.1,-6.2L3,9.6l6.3,-0.9z"),

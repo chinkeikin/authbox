@@ -37,7 +37,6 @@ class ManagementScreenTest {
             assertTrue(fixture.state().entities.single { it.type == "account" }.payload.isNull("groupId"))
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("测试"))
-            compose.onNode(hasText("未分组") and hasAnyAncestor(hasTestTag("accounts"))).assertExists()
         }
     }
     @Test fun createEditSearchAndRecycle() {
@@ -61,9 +60,8 @@ class ManagementScreenTest {
             compose.onNodeWithText("保存到本机").performClick()
             compose.waitUntil(10000) { !fixture.state().busy && fixture.state().entities.any { it.type == "account" && it.payload.getString("account") == "qa@example.invalid" } }
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
-            compose.onNodeWithContentDescription("搜索").performClick()
-            compose.onNodeWithText("搜索账号或分组").performTextInput("可搜索备注")
-            compose.onNodeWithText("搜索账号或分组").performImeAction()
+            compose.onNodeWithTag("search").performTextInput("可搜索备注")
+            compose.onNodeWithTag("search").performImeAction()
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
             compose.onNodeWithText("qa@example.invalid", useUnmergedTree = true).assertExists()
             compose.onNodeWithContentDescription("账号操作").performClick()
@@ -88,9 +86,8 @@ class ManagementScreenTest {
             compose.onNodeWithText("返回验证码").performClick()
             compose.onNodeWithTag("accounts").performScrollToNode(hasText("qa@example.invalid"))
             compose.onNodeWithText("修改已加密保存在本机，等待同步").assertExists()
-            compose.onNodeWithContentDescription("搜索").performClick()
-            compose.onNodeWithText("搜索账号或分组").performTextInput("可搜索备注")
-            compose.onNodeWithText("搜索账号或分组").performImeAction()
+            compose.onNodeWithTag("search").performTextInput("可搜索备注")
+            compose.onNodeWithTag("search").performImeAction()
             compose.onNodeWithContentDescription("保险库菜单").performClick()
             compose.onNodeWithText("批量选择").performClick()
             compose.onAllNodes(isToggleable()).filterToOne(hasAnyAncestor(hasTestTag("accounts"))).performClick()

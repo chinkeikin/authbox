@@ -41,9 +41,8 @@ class ImportScreenTest {
                 compose.onAllNodes(isToggleable()).onLast().performScrollTo().performClick()
                 compose.onNodeWithText("确认保存导入").assertIsEnabled().performClick()
                 compose.waitUntil(10000) { compose.onAllNodesWithText("查看并确认导入").fetchSemanticsNodes().isEmpty() }
-                compose.onNodeWithContentDescription("搜索").performClick()
-                compose.onNodeWithText("搜索账号或分组").performTextInput("part1@example.invalid")
-                compose.onNodeWithText("搜索账号或分组").performImeAction()
+                compose.onNodeWithTag("search").performTextInput("part1@example.invalid")
+                compose.onNodeWithTag("search").performImeAction()
                 compose.onNodeWithTag("accounts").performScrollToNode(hasText("part1@example.invalid"))
                 compose.onNode(hasText("part1@example.invalid") and hasAnyAncestor(hasTestTag("accounts")), useUnmergedTree = true).assertExists()
             } finally { instrumentation.removeMonitor(monitor) }

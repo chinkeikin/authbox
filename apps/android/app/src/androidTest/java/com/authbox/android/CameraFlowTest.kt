@@ -22,7 +22,7 @@ class CameraFlowTest {
             }
             fixture.openAddMenu()
             compose.onNodeWithText("相机扫码").performClick()
-            compose.waitUntil(15000) { compose.onAllNodesWithText("相机已就绪，请对准二维码").fetchSemanticsNodes().isNotEmpty() ||
+            compose.waitUntil(15000) { compose.onAllNodesWithTag("camera-ready").fetchSemanticsNodes().isNotEmpty() ||
                 fixture.state().importPreview.rows.isNotEmpty() }
             compose.waitUntil(300000) { fixture.state().importPreview.rows.isNotEmpty() }
             compose.waitUntil(10000) { compose.onAllNodesWithText("确认保存导入").fetchSemanticsNodes().isNotEmpty() }

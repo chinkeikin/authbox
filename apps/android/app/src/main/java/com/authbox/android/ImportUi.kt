@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.zxing.BarcodeFormat
@@ -154,11 +155,11 @@ import androidx.lifecycle.LifecycleEventObserver
         BarcodeView(context).apply {
             setDecoderFactory(DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)))
             addStateListener(object : CameraPreview.StateListener {
-                override fun previewStarted() { ready = true; status = "相机已就绪，请对准二维码" }
+                override fun previewStarted() { ready = true; status = "" }
                 override fun previewStopped() { ready = false }
                 override fun previewSized() {}
                 override fun cameraClosed() {}
-                override fun cameraError(error: Exception) { ready = false; status = "相机不可用，可选择本地图片导入" }
+                override fun cameraError(error: Exception) { ready = false; status = "相机不可用，可改用相册图片" }
             })
             decodeSingle(object : BarcodeCallback {
                 override fun barcodeResult(result: BarcodeResult) { onQr(result.text) }
@@ -179,7 +180,7 @@ import androidx.lifecycle.LifecycleEventObserver
     AuthFullScreenDialog(dismiss, lightBars = false) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().then(if (ready) Modifier.testTag("camera-ready") else Modifier)) {
                 val side = minOf(size.width * 0.72f, 300.dp.toPx())
                 val left = (size.width - side) / 2; val top = size.height * 0.4f - side / 2
                 val right = left + side; val bottom = top + side
@@ -203,21 +204,13 @@ import androidx.lifecycle.LifecycleEventObserver
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilledTonalIconButton(dismiss) { AuthGlyph(AppGlyph.Close, Modifier.size(20.dp), description = "关闭相机") }
                     Text("扫描二维码", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    FilledTonalIconButton(onImages) { AuthGlyph(AppGlyph.Image, Modifier.size(20.dp), description = "改用相册图片") }
                     if (flash) FilledTonalIconToggleButton(torch, { torch = it; view.setTorch(it) }, enabled = ready) {
                         AuthGlyph(AppGlyph.Flash, Modifier.size(20.dp), description = if (torch) "关闭手电筒" else "打开手电筒")
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(status, style = MaterialTheme.typography.titleMedium)
-                        Text("二维码只在本机识别。锁定保险库会取消尚未确认的导入。", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onImages, Modifier.fillMaxWidth()) {
-                            AuthGlyph(AppGlyph.Image, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("改用相册图片")
-                        }
-                    }
-                }
+                if (status.isNotEmpty()) Text(status, Modifier.padding(bottom = 48.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
         }
     }
