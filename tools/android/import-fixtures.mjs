@@ -27,7 +27,7 @@ const invalid = [standards[0].encoded + '&secret=' + secret, standards[0].encode
   standards[0].encoded.replace('totp/', 'hotp/'), `https://example.invalid/?secret=${secret}`,
   standards[0].encoded + '&digits=7', standards[0].encoded + '&period=030', standards[0].encoded + '#fragment',
   standards[0].encoded.replace('alice%40example.invalid', '%ff'),
-  uri(page(0, { version: 2 })), uri(page(2)), uri(page(0, { size: 101 })), uri(Buffer.concat([page(0), integer(2, 1)])),
+  uri(page(0, { version: 3 })), uri(page(2)), uri(page(0, { size: 101 })), uri(Buffer.concat([page(0), integer(2, 1)])),
   uri(Buffer.from([10, 255, 255])), 'otpauth-migration://offline?data=invalid**'];
 await mkdir('apps/android/app/build/test-fixtures', { recursive: true });
 await writeFile('apps/android/app/build/test-fixtures/import.json', JSON.stringify({ warning: 'PUBLIC SYNTHETIC DATA ONLY', standards, migration, single: uri(page(0, { size: 1 })),

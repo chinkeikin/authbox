@@ -96,7 +96,7 @@ object OtpImport {
                 when (field) { 2 -> version = number; 3 -> size = number; 4 -> index = number; 5 -> batch = number }
             }
         }
-        require(version == 1 && size in 1..100 && index in 0 until size && entries.isNotEmpty()) { "迁移版本、批次或条目数不受支持" }
+        require(version in 1..2 && size in 1..100 && index in 0 until size && entries.isNotEmpty()) { "迁移码不受支持（版本 $version，共 $size 张，第 ${index + 1} 张，${entries.size} 条）" }
         require(size == 1 || 5 in seen) { "迁移批次缺少身份" }
         return ImportChunk(entries, batch, size, index, sha(bytes))
     }
