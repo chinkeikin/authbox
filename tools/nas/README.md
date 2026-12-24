@@ -29,6 +29,23 @@ systemctl --user enable --now authbox-backup.timer
 - 同一时间只运行一个任务；失败后按 10 分钟起逐次加倍、最长 6 小时退避，`run --force` 可立即重试。
 - `status` 输出最近成功时间、云端和本机版本、保留数量及最近错误，同样内容在保存目录的 `status.json`。
 
+## 管理后台
+
+`authbox_backup_web.py`（页面在同目录的 `authbox_backup_web.html`）提供一个只在局域网内可用的管理页面：设置或更换备份凭据、查看最近成功时间与版本、已保留的备份文件、定时任务的上次和下次触发时间、最近任务记录，并可立即备份或启停定时任务。
+
+```text
+cp authbox_backup_web.py authbox_backup_web.html ~/apps/authbox-backup/
+cp authbox-backup-web.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now authbox-backup-web.service
+```
+
+- 监听地址、端口和允许的来源网段在 `authbox-backup-web.service` 的三个环境变量里，默认只监听 `192.168.50.200:8790`、只接受 `192.168.50.0/24`；主机防火墙需要另外放行该端口。
+- 同时校验 `Host` 与 `Origin` 请求头，其他网站不能借浏览器向它发请求。页面没有登录，因此不要把端口转发到公网。
+- 凭据只能写入，任何接口都不会返回凭据本体，页面只显示编号前 8 位；凭据留空保存表示沿用原凭据。
+- 「立即备份」启动的是同一个 `authbox-backup.service`，与定时任务共用互斥锁和日志；保存凭据后会自动备份一次以验证凭据有效。
+- 页面走局域网内的明文 HTTP，凭据提交时在局域网内可被嗅探；凭据本身只能读取加密快照。
+
 这些文件是密文，主机不持有主密码，不能代替定期的恢复演练。
 
 `npm run test:nas` 运行单元测试。

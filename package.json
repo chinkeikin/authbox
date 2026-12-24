@@ -44,7 +44,7 @@
     "verify:browser": "node tools/feasibility/run-browser.mjs",
     "verify:google": "node tools/feasibility/run-google.mjs",
     "inspect:nas": "node tools/feasibility/inspect-nas.mjs",
-    "test:nas": "python -m unittest tools/nas/test_authbox_backup.py",
+    "test:nas": "python -m unittest tools/nas/test_authbox_backup.py tools/nas/test_authbox_backup_web.py",
     "verify:nas": "node tools/feasibility/run-nas.mjs",
     "test:protocol": "node --test packages/protocol/test/*.test.mjs",
     "test": "npm run test:protocol && npm run test:chrome && npm run test:api:http && npm run test:api && npm run test:api:google && npm run verify:api:production",

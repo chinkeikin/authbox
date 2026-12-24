@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AuthBox 备份</title>
+<style>
+:root {
+  --bg: #f5f6f8; --card: #fff; --line: #e6e8ec; --text: #16181d; --muted: #6b7280;
+  --accent: #2f6fed; --accent-text: #fff; --ok: #15803d; --ok-bg: #e7f6ec;
+  --warn: #b45309; --warn-bg: #fdf3e1; --bad: #b91c1c; --bad-bg: #fdeaea; --field: #f9fafb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --card: #181b21; --line: #272b33; --text: #e8eaee; --muted: #9099a8;
+    --accent: #5b8ff5; --accent-text: #0b1020; --ok: #4ade80; --ok-bg: #12281b;
+    --warn: #fbbf24; --warn-bg: #2b2210; --bad: #f87171; --bad-bg: #2d1516; --field: #12151a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 28px 18px 56px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+h1 { font-size: 21px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+h2 { font-size: 15px; margin: 0 0 14px; font-weight: 600; }
+.sub { color: var(--muted); font-size: 13px; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 550; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.stat .label { color: var(--muted); font-size: 12.5px; }
+.stat .value { font-size: 20px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.stat .note { color: var(--muted); font-size: 12.5px; margin-top: 2px; min-height: 19px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.row:first-of-type { border-top: 0; padding-top: 0; }
+.row .k { color: var(--muted); font-size: 13.5px; }
+.row .v { text-align: right; font-variant-numeric: tabular-nums; }
+label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 5px; }
+label:first-of-type { margin-top: 0; }
+input[type=text], input[type=password] { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); color: var(--text); font: inherit; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { font: inherit; font-weight: 550; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 8px 15px; border-radius: 9px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button:disabled { opacity: .55; cursor: default; }
+.actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.switch { position: relative; width: 42px; height: 24px; border-radius: 999px; padding: 0; border: 0; background: var(--line); transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.switch[aria-checked=true] { background: var(--accent); }
+.switch[aria-checked=true]::after { transform: translateX(18px); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12.5px; padding: 0 0 8px; }
+td { padding: 8px 0; border-top: 1px solid var(--line); }
+th:last-child, td:last-child { text-align: right; }
+.log { list-style: none; margin: 0; padding: 0; }
+.log li { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.log li:first-child { border-top: 0; padding-top: 0; }
+.log time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.log .bad { color: var(--bad); }
+.empty { color: var(--muted); font-size: 13.5px; }
+.alert { background: var(--bad-bg); color: var(--bad); border-radius: 10px; padding: 10px 13px; margin-bottom: 12px; font-size: 13.5px; }
+#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 10px; font-size: 13.5px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
+#toast.show { opacity: 1; }
+[hidden] { display: none !important; }
+@media (max-width: 720px) { .stats { grid-template-columns: 1fr 1fr; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>AuthBox 备份</h1>
+      <div class="sub" id="origin">加载中…</div>
+    </div>
+    <span class="pill" id="health">加载中</span>
+  </header>
+
+  <div class="alert" id="alert" hidden></div>
+
+  <section class="stats">
+    <div class="card stat"><div class="label">最近成功</div><div class="value" id="s-last">—</div><div class="note" id="s-last-note"></div></div>
+    <div class="card stat"><div class="label">本机 / 云端版本</div><div class="value" id="s-rev">—</div><div class="note" id="s-rev-note"></div></div>
+    <div class="card stat"><div class="label">保留备份</div><div class="value" id="s-count">—</div><div class="note" id="s-count-note"></div></div>
+    <div class="card stat"><div class="label">下次计划</div><div class="value" id="s-next">—</div><div class="note" id="s-next-note"></div></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>任务计划</h2>
+      <div class="row"><span class="k">定时备份</span><button class="switch" id="timer" role="switch" aria-checked="false" aria-label="定时备份"></button></div>
+      <div class="row"><span class="k">检查间隔</span><span class="v">约每 10 分钟</span></div>
+      <div class="row"><span class="k">上次触发</span><span class="v" id="p-last">—</span></div>
+      <div class="row"><span class="k">下次触发</span><span class="v" id="p-next">—</span></div>
+      <div class="row"><span class="k">失败重试</span><span class="v" id="p-retry">正常</span></div>
+      <div class="row"><span class="k">保留策略</span><span class="v">最近 100 个 · 30 天每日 · 12 个月每月</span></div>
+      <div class="actions"><button class="primary" id="run">立即备份</button></div>
+    </div>
+
+    <form class="card" id="form" autocomplete="off">
+      <h2>凭据与位置</h2>
+      <label for="f-origin">服务地址</label>
+      <input type="text" id="f-origin" placeholder="https://authbox.example.com" spellcheck="false" required>
+      <label for="f-token">备份凭据 <span id="token-note"></span></label>
+      <input type="password" id="f-token" placeholder="ab1b.…" spellcheck="false" autocomplete="new-password">
+      <label for="f-dir">备份目录</label>
+      <input type="text" id="f-dir" spellcheck="false">
+      <div class="actions"><button class="primary" id="save" type="submit">保存并验证</button></div>
+    </form>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>最近备份文件</h2>
+      <table id="files" hidden><thead><tr><th>版本</th><th>云端生成时间</th><th>大小</th></tr></thead><tbody></tbody></table>
+      <div class="empty" id="files-empty">还没有备份文件</div>
+    </div>
+    <div class="card">
+      <h2>最近任务记录</h2>
+      <ul class="log" id="log"></ul>
+      <div class="empty" id="log-empty">还没有任务记录</div>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, busy = false, dirty = false;
+
+const pad = n => String(n).padStart(2, '0');
+function clock(seconds) {
+  if (!seconds) return '—';
+  const d = new Date(seconds * 1000);
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function relative(seconds) {
+  if (!seconds) return '';
+  const gap = Math.round(Date.now() / 1000 - seconds), past = gap >= 0, value = Math.abs(gap);
+  const text = value < 60 ? '不到 1 分钟' : value < 3600 ? `${Math.round(value / 60)} 分钟` : value < 86400 ? `${Math.round(value / 3600)} 小时` : `${Math.round(value / 86400)} 天`;
+  return past ? `${text}前` : `${text}后`;
+}
+function size(bytes) {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+function toast(text) {
+  const node = $('toast');
+  node.textContent = text;
+  node.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove('show'), 3200);
+}
+
+function render(data) {
+  current = data;
+  const status = data.status || {}, plan = data.schedule || {}, now = Date.now() / 1000;
+  $('origin').textContent = data.configured ? data.origin : '尚未配置备份凭据';
+
+  const health = $('health');
+  const stale = status.lastSuccessAt && now - status.lastSuccessAt > 3600;
+  const [text, tone] = !data.configured ? ['未配置', ''] : status.failures ? ['备份失败', 'bad']
+    : !status.lastSuccessAt ? ['等待首次备份', ''] : !plan.enabled ? ['定时已停用', ''] : stale ? ['超过 1 小时未更新', ''] : ['运行正常', 'ok'];
+  health.textContent = text;
+  health.className = `pill ${tone}`;
+
+  const alert = $('alert');
+  alert.hidden = !status.failures;
+  if (status.failures) alert.textContent = `${clock(status.lastErrorAt)} 备份失败（已连续 ${status.failures} 次）：${status.lastError}`;
+
+  $('s-last').textContent = clock(status.lastSuccessAt);
+  $('s-last-note').textContent = relative(status.lastSuccessAt);
+  $('s-rev').textContent = status.cloudRevision ? `${status.localRevision} / ${status.cloudRevision}` : '—';
+  $('s-rev-note').textContent = status.cloudRevision ? (status.localRevision === status.cloudRevision ? '已是最新' : '有版本待下载') : '';
+  $('s-count').textContent = data.backups.count ? `${data.backups.count} 个` : '—';
+  $('s-count-note').textContent = data.backups.count ? `共 ${size(data.backups.bytes)}` : '';
+  $('s-next').textContent = plan.enabled && plan.next ? clock(plan.next) : '—';
+  $('s-next-note').textContent = !plan.available ? '本机无定时服务' : plan.enabled ? relative(plan.next) : '定时已停用';
+
+  const timer = $('timer');
+  timer.setAttribute('aria-checked', String(Boolean(plan.enabled)));
+  timer.disabled = busy || !plan.available || !data.configured;
+  $('p-last').textContent = clock(plan.last);
+  $('p-next').textContent = plan.enabled ? clock(plan.next) : '已停用';
+  $('p-retry').textContent = status.failures && status.nextAttempt > now ? `退避中，${clock(status.nextAttempt)} 后重试` : '正常';
+  $('run').disabled = busy || !data.configured;
+
+  if (!dirty) {
+    $('f-origin').value = data.origin;
+    $('f-dir').value = data.directory;
+  }
+  $('token-note').textContent = data.configured ? `（已保存，编号 ${data.tokenId}…，留空则不修改）` : '';
+  $('f-token').required = !data.configured;
+
+  const body = $('files').tBodies[0];
+  body.replaceChildren(...data.backups.recent.map(item => {
+    const row = document.createElement('tr');
+    for (const value of [`r${item.revision}`, clock(item.createdAt), size(item.bytes)]) row.insertCell().textContent = value;
+    return row;
+  }));
+  $('files').hidden = !data.backups.recent.length;
+  $('files-empty').hidden = Boolean(data.backups.recent.length);
+
+  $('log').replaceChildren(...data.journal.map(item => {
+    const line = document.createElement('li'), time = document.createElement('time'), message = document.createElement('span');
+    time.textContent = clock(item.at);
+    message.textContent = item.text;
+    if (item.text.includes('失败')) message.className = 'bad';
+    line.append(time, message);
+    return line;
+  }));
+  $('log-empty').hidden = Boolean(data.journal.length);
+}
+
+async function refresh() {
+  if (busy) return;
+  try {
+    const response = await fetch('/api/state');
+    if (response.ok && !busy) render(await response.json());
+  } catch {}
+}
+
+async function post(path, body, working) {
+  busy = true;
+  if (current) render(current);
+  toast(working);
+  try {
+    const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '操作失败');
+    busy = false;
+    render(data);
+    return true;
+  } catch (error) {
+    busy = false;
+    toast(error.message);
+    await refresh();
+    return false;
+  }
+}
+
+$('run').addEventListener('click', async () => {
+  if (await post('/api/run', {}, '正在备份，最长约 1 分钟…')) toast('备份完成');
+});
+$('timer').addEventListener('click', async () => {
+  const enabled = $('timer').getAttribute('aria-checked') !== 'true';
+  if (await post('/api/timer', { enabled }, enabled ? '正在启用定时备份…' : '正在停用定时备份…')) toast(enabled ? '定时备份已启用' : '定时备份已停用');
+});
+$('form').addEventListener('input', () => { dirty = true; });
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const body = { origin: $('f-origin').value, token: $('f-token').value, directory: $('f-dir').value };
+  if (!await post('/api/config', body, '正在保存…')) return;
+  $('f-token').value = '';
+  dirty = false;
+  render(current);
+  if (await post('/api/run', {}, '已保存，正在用新凭据备份一次…')) toast('凭据有效，备份完成');
+});
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
