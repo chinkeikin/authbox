@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 LIMIT = 4 * 1024 * 1024
+ATTEMPTS = 4
 TOKEN = re.compile(r'ab1b\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 CONFIG = pathlib.Path(os.environ.get('AUTHBOX_BACKUP_CONFIG', pathlib.Path.home() / '.config' / 'authbox-backup' / 'config.json'))
@@ -36,12 +37,16 @@ def https_fetch(origin, token):
 
     def fetch(path):
         request = urllib.request.Request(f'https://{parsed.netloc}{path}', headers={'Authorization': f'Bearer {token}', 'User-Agent': 'authbox-backup/1'})
-        try:
-            with opener.open(request, timeout=60) as response:
-                body = response.read(LIMIT + 1)
-                return response.status, body, response.headers.get('X-AuthBox-SHA256')
-        except urllib.error.HTTPError as error:
-            return error.code, b'', None
+        for attempt in range(ATTEMPTS):
+            try:
+                with opener.open(request, timeout=20) as response:
+                    body = response.read(LIMIT + 1)
+                    return response.status, body, response.headers.get('X-AuthBox-SHA256')
+            except urllib.error.HTTPError as error:
+                return error.code, b'', None
+            except OSError:
+                if attempt == ATTEMPTS - 1:
+                    raise
     return fetch
 
 
