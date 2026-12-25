@@ -124,9 +124,9 @@ try {
   await page.locator('#lock').click(); await page.waitForSelector('#unlock-form:not([hidden])');
   await page.locator('#quick-unlock').click(); await page.waitForSelector('#vault:not([hidden])', { timeout: 20000 }); await waitRows(page, 1);
   await page.locator('#lock').click(); await page.waitForSelector('#unlock-form:not([hidden])');
-  await page.goto(page.url() + '?hello=auto'); await page.waitForSelector('#vault:not([hidden])', { timeout: 20000 }); await waitRows(page, 1);
+  await page.reload(); await page.waitForSelector('#vault:not([hidden])', { timeout: 20000 }); await waitRows(page, 1);
   await page.screenshot({ path: resolve(fixture.directory, 'quick-window.png'), fullPage: true });
-  passed('Platform authenticator with PRF enables quick unlock offline, stores no plaintext key and reopens the vault without the password; the verification window starts it without a click');
+  passed('Platform authenticator with PRF enables quick unlock offline, stores no plaintext key and reopens the vault without the password; opening the extension while locked starts verification without a click');
   await page.locator('#lock').click(); await page.waitForSelector('#unlock-form:not([hidden])');
   await page.screenshot({ path: resolve(fixture.directory, 'locked-window.png'), fullPage: true });
   assert.equal(await page.locator('#accounts .code').count(), 0);

@@ -64,7 +64,9 @@ export function startBackground(request = (input, options) => fetch(input, optio
   };
   const unlockKey = (value) => value ? `${value.id}:${value.digest}` : '';
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'session' && changes.unlock && unlockKey(changes.unlock.oldValue) !== unlockKey(changes.unlock.newValue)) menus();
+    if (area !== 'session' || !changes.unlock || unlockKey(changes.unlock.oldValue) === unlockKey(changes.unlock.newValue)) return;
+    if (changes.unlock.newValue) chrome.storage.session.remove('quickDismissed');
+    menus();
   });
   chrome.contextMenus.onClicked.addListener((info, tab) => {
     const id = String(info.menuItemId);

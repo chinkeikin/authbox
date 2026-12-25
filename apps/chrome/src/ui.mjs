@@ -96,11 +96,17 @@ const quickUnlock = button('使用 Windows Hello 解锁', () => {
     return;
   }
   run(async () => {
-    await call('quick-unlock', { secret: await verified(() => helloSecret(status.quick)) }); filters.limit = 50;
+    try { await call('quick-unlock', { secret: await verified(() => helloSecret(status.quick)) }); filters.limit = 50; }
+    catch (error) { if (!(Number(hello) > 0)) throw error; await chrome.storage.session.set({ quickDismissed: error.message }); }
     if (Number(hello) > 0) call('return-popup', { windowId: Number(hello) }).catch(() => {});
   }, '保险库已解锁');
 }, 'primary'); quickUnlock.id = 'quick-unlock';
 const divider = element('p', '或输入主密码', 'divider');
+async function autoHello() {
+  const { quickDismissed } = await chrome.storage.session.get('quickDismissed');
+  if (hello || !quickDismissed) { if (popup || hello || document.hasFocus()) quickUnlock.click(); return; }
+  if (typeof quickDismissed === 'string') { announce(quickDismissed, true); await chrome.storage.session.set({ quickDismissed: true }); }
+}
 unlockForm.append(element('h2', '解锁保险库'), candidateText, quickUnlock, divider, vaultField.wrapper, cachedLabel, unlockButton);
 unlockForm.addEventListener('submit', (event) => {
   event.preventDefault(); let password = vaultField.input.value; vaultField.input.value = '';
@@ -195,7 +201,7 @@ async function synchronize(manual, nested = false) {
 function renderStatus(value) {
   status = value; loading.hidden = true; syncBar.hidden = settings.hidden = false;
   identity.textContent = value.account?.username ?? '未登录'; identity.title = AUTHBOX_API_ORIGIN;
-  if (hello && !helloStarted && value.quick && !value.unlocked) { helloStarted = true; setTimeout(() => quickUnlock.click()); }
+  if (!helloStarted) { helloStarted = true; if (value.quick && !value.unlocked) setTimeout(autoHello); }
   quickUnlock.hidden = divider.hidden = !value.quick; unlockButton.classList.toggle('primary', !value.quick);
   quickToggle.hidden = !window.PublicKeyCredential || !(value.quick || value.unlocked);
   quickToggle.textContent = value.quick ? '关闭 Windows Hello 快捷解锁' : '开启 Windows Hello 快捷解锁';
