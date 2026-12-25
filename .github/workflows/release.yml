@@ -3,6 +3,8 @@ name: 打包发布
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -46,8 +48,14 @@ jobs:
             echo "authbox.releaseKeyAlias=$KEY_ALIAS"
             echo "authbox.releaseKeyPassword=$KEY_PASSWORD"
           } > local.properties
+          if ! keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" > /dev/null 2>&1; then echo "::error::密钥库无法打开：ANDROID_KEYSTORE_BASE64 内容不完整，或 ANDROID_KEYSTORE_PASSWORD 不正确"; exit 1; fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then echo "::error::密钥库里没有这个别名：请检查 ANDROID_KEY_ALIAS"; exit 1; fi
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleRelease
+          if ! ./gradlew --no-daemon :app:assembleRelease > "$RUNNER_TEMP/gradle.log" 2>&1; then
+            tail -n 80 "$RUNNER_TEMP/gradle.log"
+            echo "::error::Gradle 构建失败：$(grep -A 6 'What went wrong' "$RUNNER_TEMP/gradle.log" | tr '\n' ' ' | cut -c1-900)"
+            exit 1
+          fi
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/authbox-android.apk"
           rm -f local.properties "$RUNNER_TEMP/release.jks"
       - uses: actions/upload-artifact@v4
