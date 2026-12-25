@@ -69,7 +69,7 @@ internal fun accountNamespace(origin: String, username: String): String = "authb
 
 data class BackupReaderInfo(val id: String, val name: String, val createdAt: Long, val revoked: Boolean)
 data class DeviceInfo(val id: String, val name: String, val role: String, val revoked: Boolean, val hasKey: Boolean)
-data class RegistrationInfo(val vaultId: String, val entities: Int, val sourceVaultId: String? = null, val sourceRevision: Long? = null)
+data class RegistrationInfo(val vaultId: String, val entities: Int)
 data class RotationInfo(val id: String, val generation: Long, val submitted: Boolean)
 
 internal fun accountRecoveryCodes(): List<String> = (1..8).map { "ABAC1-" + b64(randomBytes(16)) }
@@ -277,41 +277,20 @@ class AccountRepository(context: Context, val api: ApiClient, val username: Stri
         require(!state.optBoolean("registrationSubmitted")) { "上次注册结果尚未确认，请保留恢复材料并使用本机已有设备身份登录，不要重新生成" }
     }
 
-    @Synchronized fun prepareRegistrationFromBackup(encoded: String, secret: String, purpose: String, newVaultPassword: String): Pair<String, List<String>> {
-        requireNewAccount()
-        VaultCrypto.restore(encoded, secret, purpose).use { source ->
-            val created = VaultCrypto.create(newVaultPassword)
-            try {
-                created.vault.entities.addAll(source.entities.map { it.copy(payload = it.payload.copy()) })
-                created.vault.snapshot = VaultCrypto.inspect(VaultCrypto.snapshot(created.vault, 1))
-            } catch (error: Throwable) { created.vault.close(); throw error }
-            return saveRegistration(created, source.snapshot)
-        }
-    }
-
-    private fun saveRegistration(created: NewVault, source: JSONObject? = null): Pair<String, List<String>> {
+    private fun saveRegistration(created: NewVault): Pair<String, List<String>> {
         try {
             val encoded = canonical(created.vault.snapshot)
             require(encoded.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "保险库超过在线同步大小限制，原离线副本已保留" }
             val codes = accountRecoveryCodes()
             val hashes = recoveryHashes(codes)
-            val registration = obj("backup" to encoded, "recoveryHashes" to hashes)
-            if (source != null) registration.put("sourceVaultId", source.getString("vaultId")).put("sourceRevision", source.getLong("revision"))
-            save(state.copy().put("registration", registration))
+            save(state.copy().put("registration", obj("backup" to encoded, "recoveryHashes" to hashes)))
             return created.recoveryKey to codes
         } finally { created.vault.close() }
     }
 
     @Synchronized fun registrationInfo(): RegistrationInfo? = state.optJSONObject("registration")?.let {
         val header = VaultCrypto.inspect(it.getString("backup"))
-        RegistrationInfo(header.getString("vaultId"), header.getJSONArray("entities").length(),
-            it.optString("sourceVaultId").takeIf(String::isNotEmpty), if (it.has("sourceRevision")) it.getLong("sourceRevision") else null)
-    }
-
-    @Synchronized fun registrationKit(recovery: Pair<String, List<String>>): String {
-        val prepared = state.getJSONObject("registration")
-        require(canonical(recoveryHashes(recovery.second)) == canonical(prepared.getJSONArray("recoveryHashes"))) { "恢复材料已被替换，请重新生成" }
-        return RecoveryKit.create(api.origin, username, prepared.getString("backup"), recovery.first, recovery.second)
+        RegistrationInfo(header.getString("vaultId"), header.getJSONArray("entities").length())
     }
 
     @Synchronized fun register(password: String, invite: String, recoverySaved: Boolean) {
