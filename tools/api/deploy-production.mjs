@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 
 const host = process.argv.find((arg) => arg.startsWith('--host='))?.slice('--host='.length);
@@ -21,12 +22,15 @@ run(['tools/api/build.mjs']);
 run(['tools/api/check-production.mjs']);
 await mkdir(directory, { recursive: true });
 const base = JSON.parse(await readFile('services/api/wrangler.json', 'utf8'));
+const chromeKey = JSON.parse(await readFile('apps/chrome/manifest.json', 'utf8')).key;
+const chromeOrigin = 'chrome-extension://' + createHash('sha256').update(Buffer.from(chromeKey, 'base64')).digest('hex').slice(0, 32)
+  .replace(/[0-9a-f]/g, (value) => String.fromCharCode(97 + parseInt(value, 16)));
 await writeFile(`${directory}/wrangler.json`, `${JSON.stringify({ ...base, $schema: undefined, main: '../../../dist/api/worker.mjs',
   routes: [{ pattern: host, custom_domain: true }],
-  vars: { ...base.vars, API_ORIGIN: origin, GOOGLE_OAUTH_CLIENT_ID: process.env.GOOGLE_OAUTH_CLIENT_ID } }, null, 2)}\n`);
+  vars: { ...base.vars, API_ORIGIN: origin, CLIENT_ORIGINS: JSON.stringify([chromeOrigin]), GOOGLE_OAUTH_CLIENT_ID: process.env.GOOGLE_OAUTH_CLIENT_ID } }, null, 2)}\n`);
 if (dryRun) {
   wrangler('deploy', '--dry-run', '--outdir', `${directory}/dry-run`);
-  console.log(JSON.stringify({ dryRun: true, origin, allowedEmails: emails.length }));
+  console.log(JSON.stringify({ dryRun: true, origin, chromeOrigin, allowedEmails: emails.length }));
 } else {
   wrangler('deploy');
   const secrets = `${directory}/secrets.json`;

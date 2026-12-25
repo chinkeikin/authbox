@@ -2,7 +2,7 @@
 
 AuthBox 的 MV3 只读客户端支持独立账号和已绑定 Google 身份快捷登录。采用现有 ESM、esbuild 和跨端密码学模块。
 
-在仓库根目录执行 `npm run build:chrome -- --api-origin=https://你的服务域名`，将 `dist/chrome` 作为解压后的扩展加载。未传入时使用不可用的 `https://api.example.invalid` 占位地址。安装包仅申请所配置 API 的主机访问权限，不包含内容脚本、自动填码或所有网站访问权限。服务端 `CLIENT_ORIGINS` 需加入构建输出的 `chrome-extension://扩展ID`。
+在仓库根目录执行 `npm run build:chrome -- --api-origin=https://你的服务域名`，将 `dist/chrome` 作为解压后的扩展加载。未传入时使用不可用的 `https://api.example.invalid` 占位地址。安装包仅申请所配置 API 的主机访问权限，不包含内容脚本、自动填码或所有网站访问权限。服务端 `CLIENT_ORIGINS` 需加入构建输出的 `chrome-extension://扩展ID`；`npm run deploy:api` 会按 manifest 的 key 自动写入。
 
 manifest 的 key 是公开的开发扩展标识，不是签名私钥，也不提供身份认证。不要把真实凭据放入源码、构建参数或配置。Chrome 商店发布后的扩展 ID 和服务 origin 需在发布阶段核对。
 
