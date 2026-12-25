@@ -79,7 +79,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call('/api/config', {'origin': 'x'}, {'Content-Type': 'text/plain'})[0], 400)
 
     def test_rejects_clients_outside_allowed_network(self):
-        self.server.allow = [ipaddress.ip_network('192.168.50.0/24')]
+        self.server.allow = [ipaddress.ip_network('192.168.1.0/24')]
         self.assertEqual(self.call('/api/state')[0], 403)
 
     def test_lists_backup_files(self):
