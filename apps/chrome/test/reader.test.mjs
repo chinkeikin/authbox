@@ -174,7 +174,7 @@ test('quick unlock wraps the key under a device secret, fails closed and system-
   assert.equal((await t.reader.dispatch('status')).unlocked, false);
   assert.equal((await t.reader.dispatch('quick-unlock', { secret })).unlocked, true);
   assert.ok((await t.reader.dispatch('list', { favorites: false })).rows.length > 0);
-  await t.reader.dispatch('preferences', { idleMinutes: 0, backgroundSeconds: -1, theme: 'system' });
+  await t.reader.dispatch('preferences', { idleMinutes: 0, backgroundSeconds: 0, theme: 'system' });
   await t.reader.dispatch('quick-unlock', { secret }); await t.reader.dispatch('inactive'); t.advance(86400000);
   assert.equal((await t.reader.dispatch('status')).unlocked, true);
   assert.equal((await t.reader.dispatch('lock')).unlocked, false);

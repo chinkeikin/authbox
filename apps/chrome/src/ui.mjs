@@ -124,9 +124,9 @@ function selectSetting(label, id, choices) {
 }
 const idle = selectSetting('闲置后锁定', 'idle', [[0, '不按闲置锁定（仅电脑锁屏时）'], [1, '1 分钟'], [5, '5 分钟'], [15, '15 分钟']]);
 const background = selectSetting('离开所有窗口后锁定', 'background', [[0, '立即'], [30, '30 秒'], [-1, '与上一项相同']]);
-idle.addEventListener('change', () => { if (idle.value === '0') background.value = '-1'; });
+idle.addEventListener('change', () => { background.parentElement.hidden = idle.value === '0'; });
 const theme = selectSetting('外观', 'theme', [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]);
-const apply = button('保存本机设置并锁定', () => run(() => call('preferences', { idleMinutes: Number(idle.value), backgroundSeconds: Number(background.value), theme: theme.value }), '本机设置已保存，保险库已锁定')); apply.id = 'apply-settings';
+const apply = button('保存本机设置并锁定', () => run(() => call('preferences', { idleMinutes: Number(idle.value), backgroundSeconds: idle.value === '0' ? -1 : Number(background.value), theme: theme.value }), '本机设置已保存，保险库已锁定')); apply.id = 'apply-settings';
 const quickToggle = button('', () => {
   if (status.quick) { run(() => call('quick-disable'), '已关闭 Windows Hello 快捷解锁'); return; }
   if (popup) { chrome.runtime.openOptionsPage(); return; }
@@ -203,6 +203,7 @@ function renderStatus(value) {
   syncText.textContent = `${labels[value.sync.status] ?? '等待检查'}${value.revision ? ` · 本机 v${value.revision}` : ''}`;
   syncText.title = value.sync.lastSuccessAt ? `最后成功检查：${new Date(value.sync.lastSuccessAt).toLocaleString()}` : '尚无成功检查记录';
   if (!settings.open) { idle.value = String(value.preferences.idleMinutes); background.value = String(value.preferences.backgroundSeconds); theme.value = value.preferences.theme; }
+  background.parentElement.hidden = idle.value === '0';
   document.documentElement.dataset.theme = value.preferences.theme;
   device.textContent = value.deviceId ? `只读设备 ID：${value.deviceId}` : '当前没有登录会话'; logout.hidden = !value.deviceId;
   if (!value.unlocked) { if (listingId !== null || accounts.childElementCount) hide(); sleeping.hidden = true; }

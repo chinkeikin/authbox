@@ -424,7 +424,7 @@ export class ReaderController {
   async inactive() {
     const unlock = await this.unlockState();
     if (!unlock) return this.status();
-    const seconds = this.state.preferences.backgroundSeconds;
+    const seconds = this.state.preferences.idleMinutes ? this.state.preferences.backgroundSeconds : -1;
     if (seconds === 0) { await this.clearUnlock(); return this.status(); }
     if (seconds > 0) {
       unlock.backgroundUntil = Math.min(unlock.backgroundUntil ?? Number.MAX_SAFE_INTEGER, this.now() + seconds * 1000);
