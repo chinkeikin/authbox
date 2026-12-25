@@ -19,23 +19,31 @@ const directory = resolve('.cache/chrome/standalone-' + randomUUID()); await mkd
 const results = []; const passed = (name) => { results.push(name); console.log(JSON.stringify({ passed: name })); };
 let browser;
 try {
-  const built = await buildChrome({ origin: '', directory: resolve(directory, 'extension') });
+  const service = await buildChrome({ origin: '', directory: resolve(directory, 'service') });
+  const built = await buildChrome({ edition: 'standalone', directory: resolve(directory, 'extension') });
+  assert.notEqual(service.id, built.id);
   const images = [];
   for (const [name, text] of [['page0', migration(0)], ['page1', migration(1)], ['blank', null]]) {
     const path = resolve(directory, `${name}.png`); images.push(path);
     if (text) await QRCode.toFile(path, text, { errorCorrectionLevel: 'M', margin: 4, width: 720 });
     else await writeFile(path, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   }
-  browser = await openChrome(built, resolve(directory, 'profile'));
-  const page = await browser.page(); const requests = [];
-  page.on('request', (request) => { if (!request.url().startsWith('chrome-extension://')) requests.push(request.url()); });
+  browser = await openChrome(service, resolve(directory, 'service-profile'));
+  let page = await browser.page();
   await page.waitForSelector('#service-form:not([hidden])');
-  assert.equal(await page.locator('#login-form').isHidden(), true); assert.equal(await page.locator('#entry').isVisible(), true);
+  assert.equal(await page.locator('#login-form').isHidden(), true); assert.equal(await page.locator('#import-form').isHidden(), true);
   await page.locator('#service-origin').fill('http://authbox.example.invalid'); await page.getByRole('button', { name: '连接服务', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('https://'));
-  passed('A package built without a service address asks for one and refuses a non-HTTPS address');
+  assert.equal((await message(page, 'local-create', { password, accounts: [] })).code, 'unsupported_action');
+  await browser.context.close();
+  passed('The service edition built without an address asks for one, refuses non-HTTPS and offers no local import');
 
-  await page.locator('#standalone-start').click(); await page.waitForSelector('#import-form:not([hidden])');
+  browser = await openChrome(built, resolve(directory, 'profile'));
+  page = await browser.page(); const requests = [];
+  page.on('request', (request) => { if (!request.url().startsWith('chrome-extension://')) requests.push(request.url()); });
+  await page.waitForSelector('#import-form:not([hidden])');
+  assert.equal(await page.locator('#service-form').isHidden(), true); assert.equal(await page.locator('#login-form').isHidden(), true);
+  assert.equal((await message(page, 'google-start')).code, 'unsupported_action');
   await page.locator('#import-password').fill(password); await page.locator('#import-repeat').fill(password);
   await page.locator('#import-files').setInputFiles([images[0]]);
   await page.waitForFunction(() => document.querySelector('#import-scanned').textContent.includes('1 张'));

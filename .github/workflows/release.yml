@@ -27,7 +27,9 @@ jobs:
       - name: 打包 Chrome 扩展
         run: |
           npm run build:chrome
-          cd dist/chrome && zip -q -r ../authbox-chrome.zip .
+          npm run build:chrome -- --standalone
+          (cd dist/chrome && zip -q -r ../authbox-chrome.zip .)
+          (cd dist/chrome-standalone && zip -q -r ../authbox-chrome-standalone.zip .)
       - name: 打包 Android 应用
         working-directory: apps/android
         env:
@@ -53,9 +55,10 @@ jobs:
           name: authbox
           path: |
             dist/authbox-chrome.zip
+            dist/authbox-chrome-standalone.zip
             dist/authbox-android.apk
       - name: 发布
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/authbox-chrome.zip dist/authbox-android.apk --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/authbox-chrome.zip dist/authbox-chrome-standalone.zip dist/authbox-android.apk --title "$GITHUB_REF_NAME" --generate-notes

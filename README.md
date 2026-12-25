@@ -11,11 +11,19 @@ AuthBox 是自建的两步验证码（TOTP）工具：验证密钥在自己的�
 
 登录用 Google 账号，另设一个**主密码**加密保险库。服务端和 Google 都拿不到主密码，也解不开数据。
 
-只想在浏览器里用验证码的话，可以只装 Chrome 扩展：不登录、不部署服务，直接导入 Google 身份验证器导出的二维码，见[扩展说明](apps/chrome/README.md#独立使用不登录)。
+只想在浏览器里用验证码的话，可以只装**独立版扩展**：不登录、不联网、不需要部署服务，直接导入 Google 身份验证器导出的二维码，见[扩展说明](apps/chrome/README.md#独立版)。
 
 ## 下载
 
-打包好的手机应用（`authbox-android.apk`）和 Chrome 扩展（`authbox-chrome.zip`）在 [Releases](https://github.com/chinkeikin/authbox/releases) 页面。安装包里不带服务地址，首次打开时填写你自己部署的地址。
+打包好的安装包在 [Releases](https://github.com/chinkeikin/authbox/releases) 页面：
+
+| 文件 | 内容 |
+| --- | --- |
+| `authbox-chrome-standalone.zip` | 独立版扩展，单独使用，不需要其他任何东西 |
+| `authbox-chrome.zip` | 服务版扩展，配合同步服务和手机应用 |
+| `authbox-android.apk` | 手机应用，配合同步服务 |
+
+服务版扩展和手机应用的安装包里不带服务地址，首次打开时填写你自己部署的地址。两个扩展互相独立，可以同时安装，数据不互通。
 
 ## 安装顺序
 

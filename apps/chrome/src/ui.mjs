@@ -24,6 +24,7 @@ const iconButton = (label, path, action) => {
   const node = button(undefined, action, 'icon'); node.title = label; node.setAttribute('aria-label', label); node.append(icon(path)); return node;
 };
 let status = null; let busy = false; let verifying = false; let epoch = 0; let active = false; let port; let rendering = false; let nextSync = 0; let lastTouch = 0;
+const alone = AUTHBOX_EDITION === 'standalone';
 let googleEnabled = false; let origin = AUTHBOX_API_ORIGIN; let standalone = new URL(location.href).searchParams.has('import'); let scanned = [];
 let filters = { query: '', group: 'all', tag: 'all', favorites: null, limit: 50 }; let listingId = null; let selectionKey = '';
 const call = async (type, value) => {
@@ -34,7 +35,7 @@ const call = async (type, value) => {
 const banner = element('p', '', 'notice'); banner.setAttribute('role', 'status'); banner.id = 'notice';
 const announce = (text = '', bad = false) => { banner.textContent = text; banner.classList.toggle('error', bad); };
 const heading = element('header');
-const badge = element('span', '只读', 'badge');
+const badge = element('span', alone ? '独立版' : '只读', 'badge');
 const brand = element('div', undefined, 'brand'); brand.append(element('span', 'A', 'mark'), element('h1', 'AuthBox'), badge);
 const actions = element('div', undefined, 'actions');
 const expand = iconButton('完整窗口', 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6', () => chrome.runtime.openOptionsPage()); expand.id = 'expand';
@@ -93,12 +94,9 @@ function openImport() {
   if (popup) { chrome.tabs.create({ url: chrome.runtime.getURL('index.html?import=1') }); window.close(); return; }
   standalone = true; refresh();
 }
-const entry = element('div', undefined, 'entry'); entry.id = 'entry';
-const standaloneStart = button('不登录，直接导入验证码', openImport); standaloneStart.id = 'standalone-start';
-entry.append(standaloneStart, element('p', '不需要服务和手机应用，把 Google 身份验证器里的账号直接放到这个浏览器里使用。', 'muted'));
 const importForm = element('form', undefined, 'panel'); importForm.id = 'import-form';
 const picker = element('input'); picker.type = 'file'; picker.accept = 'image/*'; picker.multiple = true; picker.hidden = true; picker.id = 'import-files';
-const pick = button('选择二维码图片', () => picker.click()); pick.id = 'import-pick';
+const pick = button('选择二维码图片', () => (popup ? openImport() : picker.click())); pick.id = 'import-pick';
 const scannedText = element('p', '', 'muted'); scannedText.id = 'import-scanned';
 const pasted = element('textarea'); pasted.id = 'import-text'; pasted.placeholder = '也可以粘贴 otpauth-migration:// 或 otpauth:// 链接，每行一个';
 pasted.setAttribute('aria-label', '粘贴链接'); pasted.maxLength = 200000; pasted.spellcheck = false; pasted.autocomplete = 'off';
@@ -255,8 +253,8 @@ confirmation.append(element('h2', '清除本机数据'), forgetText, confirmatio
 confirmation.addEventListener('close', () => { confirmed.checked = false; confirmForget.disabled = true; });
 syncBar.prepend(identity);
 const loading = element('p', '正在打开保险库…', 'empty');
-for (const node of [lock, loginForm, serviceForm, entry, importForm, unlockForm, sleeping, vault, syncBar, settings]) node.hidden = true;
-root.replaceChildren(heading, banner, loading, loginForm, serviceForm, entry, importForm, unlockForm, sleeping, vault, syncBar, settings, confirmation);
+for (const node of [lock, loginForm, serviceForm, importForm, unlockForm, sleeping, vault, syncBar, settings]) node.hidden = true;
+root.replaceChildren(heading, banner, loading, loginForm, serviceForm, importForm, unlockForm, sleeping, vault, syncBar, settings, confirmation);
 if (popup) document.body.classList.add('popup');
 
 function hide() {
@@ -266,7 +264,7 @@ function hide() {
 function setBusy(value) {
   busy = value; root.setAttribute('aria-busy', String(value));
   for (const node of [loginButton, googleStart, googleComplete, googleCancel, unlockButton, quickUnlock, quickToggle, syncButton, apply, logout, forget,
-    serviceButton, changeService, standaloneStart, pick, importButton, importCancel, importMore]) node.disabled = value;
+    serviceButton, changeService, pick, importButton, importCancel, importMore]) node.disabled = value;
 }
 async function run(operation, success = '') {
   if (busy) return; setBusy(true); announce();
@@ -281,13 +279,12 @@ async function synchronize(manual, nested = false) {
 }
 function renderStatus(value) {
   status = value; loading.hidden = true; syncBar.hidden = settings.hidden = false;
-  const fresh = !value.account && !value.hasCache && !value.hasCandidate; const importing = standalone && (fresh || (value.local && value.unlocked));
-  badge.textContent = value.local ? '本机' : '只读'; badge.hidden = fresh;
+  const fresh = !value.account && !value.hasCache && !value.hasCandidate; const importing = alone && (fresh || (standalone && value.local && value.unlocked));
   identity.textContent = value.local ? '本机保险库' : value.account?.username ?? '未登录'; identity.title = origin;
-  serviceForm.hidden = !value.needsLogin || Boolean(origin) || importing; entry.hidden = !fresh || importing; importForm.hidden = !importing;
+  serviceForm.hidden = alone || !value.needsLogin || Boolean(origin); importForm.hidden = !importing; importCancel.hidden = fresh;
   for (const item of [newPassword, repeatPassword]) { item.wrapper.hidden = !fresh; item.input.required = fresh; } passwordNote.hidden = !fresh;
   serviceField.wrapper.hidden = popup; serviceField.input.required = !popup; serviceButton.textContent = popup ? '在完整窗口中填写服务地址' : '连接服务';
-  changeService.hidden = Boolean(AUTHBOX_API_ORIGIN) || Boolean(value.account); importMore.hidden = !(value.local && value.unlocked);
+  changeService.hidden = Boolean(AUTHBOX_API_ORIGIN) || Boolean(value.account); importMore.hidden = !(alone && value.local && value.unlocked);
   vaultField.wrapper.firstChild.textContent = value.local ? '本机密码' : '主密码';
   forgetText.textContent = value.local ? '独立导入的账号只保存在这个浏览器里，清除后无法恢复。请先确认原验证器里的账号仍然可用。' : '云端保险库不会被修改。重新取码需要登录并下载，或使用其他已有设备。';
   if (!helloStarted) { helloStarted = true; if (value.quick && !value.unlocked) setTimeout(autoHello); }
@@ -295,7 +292,7 @@ function renderStatus(value) {
   quickToggle.hidden = !window.PublicKeyCredential || !(value.quick || value.unlocked);
   quickToggle.textContent = value.quick ? '关闭 Windows Hello 快捷解锁' : '开启 Windows Hello 快捷解锁';
   accountField.input.readOnly = Boolean(value.account); if (value.account) accountField.input.value = value.account.username;
-  loginForm.hidden = !value.needsLogin || !origin || importing; unlockForm.hidden = value.unlocked || (!value.hasCache && !value.hasCandidate);
+  loginForm.hidden = alone || !value.needsLogin || !origin; unlockForm.hidden = value.unlocked || (!value.hasCache && !value.hasCandidate);
   googleStart.hidden = !googleEnabled || value.googlePending;
   googleComplete.hidden = googleCancel.hidden = !value.googlePending;
   cachedLabel.hidden = !(value.hasCache && value.hasCandidate);
@@ -377,4 +374,4 @@ chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session
 connect();
 setInterval(async () => { if (!active || busy) return; await refresh(); if (status && !status.needsLogin && !status.local && Date.now() >= nextSync) await synchronize(false); }, 1000);
 refresh().then(() => { if (!hello && status && !status.needsLogin && !status.local) synchronize(false); });
-capability().then(refresh);
+if (alone) refresh(); else capability().then(refresh);

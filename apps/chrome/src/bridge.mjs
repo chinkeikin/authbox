@@ -39,6 +39,9 @@ export function startBackground(request = (input, options) => fetch(input, optio
     }
     if (message?.type === 'lock') controller.invalidate();
     ready.then(async () => {
+      if ((AUTHBOX_EDITION === 'standalone' ? ['login', 'google-capability', 'google-start', 'google-complete', 'sync'] : ['local-create', 'local-add']).includes(message?.type)) {
+        throw new ReaderError('unsupported_action', '这个版本不支持该操作');
+      }
       const origin = AUTHBOX_API_ORIGIN || ((await chrome.storage.local.get('origin')).origin ?? '');
       if (message?.type === 'login' && message.value?.origin !== origin) throw new ReaderError('wrong_origin', '服务地址与本机配置不一致');
       return controller.dispatch(message?.type, ['google-capability', 'google-start', 'google-complete'].includes(message?.type) ? { origin } : message?.value);
