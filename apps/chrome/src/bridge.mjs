@@ -28,6 +28,14 @@ export function startBackground(request = (input, options) => fetch(input, optio
   });
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!allowed(sender)) { reply({ ok: false, code: 'untrusted_sender', message: '请求来源不受信任' }); return false; }
+    if (message?.type === 'return-popup') {
+      (async () => {
+        const windowId = message.value?.windowId;
+        if (sender.tab && (await chrome.windows.get(sender.tab.windowId)).type === 'popup') await chrome.windows.remove(sender.tab.windowId);
+        await chrome.windows.update(windowId, { focused: true }); await chrome.action.openPopup({ windowId });
+      })().then(() => reply({ ok: true }), () => reply({ ok: false, code: 'popup_unavailable', message: '请从工具栏重新打开 AuthBox' }));
+      return true;
+    }
     if (message?.type === 'lock') controller.invalidate();
     if (message?.type === 'login' && message.value?.origin !== AUTHBOX_API_ORIGIN) {
       reply({ ok: false, code: 'wrong_origin', message: '服务地址与安装包配置不一致' }); return false;

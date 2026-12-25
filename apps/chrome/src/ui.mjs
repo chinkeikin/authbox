@@ -2,7 +2,7 @@ import { base64url, unbase64url } from '../../../packages/protocol/src/encoding.
 
 const root = document.querySelector('#app');
 const popup = new URL(location.href).searchParams.has('popup');
-const hello = new URL(location.href).searchParams.has('hello');
+const hello = new URL(location.href).searchParams.get('hello'); let helloStarted = false;
 const element = (tag, text, className) => {
   const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node;
 };
@@ -90,8 +90,15 @@ async function verified(operation) {
   finally { verifying = false; visibility(); }
 }
 const quickUnlock = button('使用 Windows Hello 解锁', () => {
-  if (popup) { chrome.windows.create({ url: chrome.runtime.getURL('index.html?hello=1'), type: 'popup', width: 440, height: 680 }); window.close(); return; }
-  run(async () => { await call('quick-unlock', { secret: await verified(() => helloSecret(status.quick)) }); filters.limit = 50; }, '保险库已解锁');
+  if (popup) {
+    chrome.windows.getCurrent().then((current) => chrome.windows.create({ url: chrome.runtime.getURL(`index.html?hello=${current.id}`), type: 'popup', width: 420, height: 560 }))
+      .then(() => window.close(), () => announce('无法打开验证窗口，请使用完整窗口', true));
+    return;
+  }
+  run(async () => {
+    await call('quick-unlock', { secret: await verified(() => helloSecret(status.quick)) }); filters.limit = 50;
+    if (Number(hello) > 0) call('return-popup', { windowId: Number(hello) }).catch(() => {});
+  }, '保险库已解锁');
 }, 'primary'); quickUnlock.id = 'quick-unlock';
 const divider = element('p', '或输入主密码', 'divider');
 unlockForm.append(element('h2', '解锁保险库'), candidateText, quickUnlock, divider, vaultField.wrapper, cachedLabel, unlockButton);
@@ -186,6 +193,7 @@ async function synchronize(manual, nested = false) {
 function renderStatus(value) {
   status = value;
   identity.textContent = value.account?.username ?? '未登录'; identity.title = AUTHBOX_API_ORIGIN;
+  if (hello && !helloStarted && value.quick && !value.unlocked) { helloStarted = true; setTimeout(() => quickUnlock.click()); }
   quickUnlock.hidden = divider.hidden = !value.quick; unlockButton.classList.toggle('primary', !value.quick);
   quickToggle.hidden = !window.PublicKeyCredential || !(value.quick || value.unlocked);
   quickToggle.textContent = value.quick ? '关闭 Windows Hello 快捷解锁' : '开启 Windows Hello 快捷解锁';
@@ -270,5 +278,5 @@ for (const name of ['pointerdown', 'keydown', 'wheel']) document.addEventListene
 chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session' && (changes.unlock || changes.googleLogin)) || (area === 'local' && changes.reader)) refresh(); });
 connect();
 setInterval(async () => { if (!active || busy) return; await refresh(); if (status && !status.needsLogin && Date.now() >= nextSync) await synchronize(false); }, 1000);
-refresh().then(() => { if (hello && status?.quick && !status.unlocked) quickUnlock.click(); else if (status && !status.needsLogin) synchronize(false); });
+refresh().then(() => { if (!hello && status && !status.needsLogin) synchronize(false); });
 call('google-capability').then((enabled) => { googleEnabled = enabled; passwordLogin.open = !enabled; return refresh(); }, () => {});

@@ -51,6 +51,12 @@ try {
   }), built.id);
   assert.ok(['unavailable', 'rejected'].includes(external));
   passed('Ordinary web page cannot invoke extension vault messages');
+  await outsider.close(); await page.bringToFront();
+  const returned = await page.evaluate(async () => chrome.runtime.sendMessage({ type: 'return-popup', value: { windowId: (await chrome.windows.getCurrent()).id } }));
+  assert.equal(returned.ok, true);
+  assert.ok((await browser.cdp.send('Target.getTargets', { filter: [{}] })).targetInfos.some((item) => item.url.endsWith('/index.html?popup=1')));
+  assert.equal(page.isClosed(), false);
+  passed('Returning from verification reopens the real toolbar popup and never closes an ordinary browser window');
   const report = { generatedAt: new Date().toISOString(), browser: browser.context.browser().version(), checks: results.length, results,
     realIdleSeconds: 60, actualPopup: true, actualReload: true, directory: fixture.directory };
   await writeFile('.cache/chrome/lifecycle-report.json', JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report));
