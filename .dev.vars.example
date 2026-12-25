@@ -1,0 +1,2 @@
+GOOGLE_OAUTH_CLIENT_SECRET=replace-with-google-web-client-secret
+GOOGLE_REGISTRATION_EMAILS=["you@gmail.com"]

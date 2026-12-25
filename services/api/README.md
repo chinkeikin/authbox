@@ -43,9 +43,22 @@ GOOGLE_REGISTRATION_EMAILS=["you@gmail.com"]
 
 `GOOGLE_REGISTRATION_EMAILS` 是允许创建账号的 Google 邮箱白名单，JSON 数组，全部小写，最多 16 个。不在名单里的 Google 账号无法注册。
 
-## 部署
+## 一键部署
 
-先试运行，只打包和检查，不上线：
+准备好 Google 登录的客户端后，点下面的按钮，Cloudflare 会把仓库复制到你的 GitHub 账号并创建 Worker：
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chinkeikin/authbox)
+
+1. 在部署页面填写 `API_ORIGIN`（你的服务地址）、`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET` 和 `GOOGLE_REGISTRATION_EMAILS`，其余保持默认。
+2. 部署完成后，在 Cloudflare 控制台打开这个 Worker 的 Settings → Domains & Routes，添加与 `API_ORIGIN` 相同的自定义域名。服务不使用 `workers.dev` 地址。
+3. 如果部署页面没有让你填写这些值，在 Worker 的 Settings → Variables and Secrets 里补上，然后重新部署。
+4. 访问 `https://<你的域名>/health`，返回正常即可。
+
+之后往自己复制出来的仓库推送代码，Cloudflare 会自动重新部署。
+
+## 命令行部署
+
+不想用按钮，或需要脚本自动绑定域名并检查结果时，按前面的「填写本机配置」准备好两个文件，先试运行，只打包和检查，不上线：
 
 ```text
 npm run deploy:api -- --host=authbox.example.com --dry-run

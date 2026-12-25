@@ -11,16 +11,24 @@ AuthBox 是自建的两步验证码（TOTP）工具：验证密钥在自己的�
 
 登录用 Google 账号，另设一个**主密码**加密保险库。服务端和 Google 都拿不到主密码，也解不开数据。
 
+只想在浏览器里用验证码的话，可以只装 Chrome 扩展：不登录、不部署服务，直接导入 Google 身份验证器导出的二维码，见[扩展说明](apps/chrome/README.md#独立使用不登录)。
+
+## 下载
+
+打包好的手机应用（`authbox-android.apk`）和 Chrome 扩展（`authbox-chrome.zip`）在 [Releases](https://github.com/chinkeikin/authbox/releases) 页面。安装包里不带服务地址，首次打开时填写你自己部署的地址。
+
 ## 安装顺序
 
 按下面的顺序做，每一步的详细说明在对应目录里。
 
-1. [部署同步服务](services/api/README.md)：准备域名、Cloudflare 和 Google 登录，部署一次。
-2. [安装手机应用](apps/android/README.md)：构建并安装，首次登录时设置主密码，保存紧急恢复码。
-3. [安装 Chrome 扩展](apps/chrome/README.md)：按自己的域名构建，在浏览器里加载。
+1. [部署同步服务](services/api/README.md)：准备域名、Cloudflare 和 Google 登录，点按钮或用命令部署一次。
+2. [安装手机应用](apps/android/README.md)：下载或自行构建，填写服务地址，首次登录时设置主密码，保存紧急恢复码。
+3. [安装 Chrome 扩展](apps/chrome/README.md)：下载或自行构建，在浏览器里加载并填写服务地址。
 4. [设置家用主机备份](tools/nas/README.md)：可选，但建议做，这是手机丢失后的退路。
 
-准备环境：Node.js 24.13 或更新版本；构建手机应用另需 JDK 17 和 Android SDK 35。在仓库根目录执行一次：
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chinkeikin/authbox)
+
+自行构建需要 Node.js 24.13 或更新版本；构建手机应用另需 JDK 17 和 Android SDK 35。在仓库根目录执行一次：
 
 ```text
 npm ci
@@ -53,6 +61,25 @@ npm ci
 | `tools/` | 构建、部署和测试脚本 |
 
 修改代码后在根目录运行 `npm test`（服务端、协议和扩展）与 `npm run test:nas`（备份程序）。
+
+## 发布安装包
+
+推送 `v` 开头的标签（例如 `v1.0.0`）后，GitHub Actions 会打包手机应用和扩展并创建 Release；也可以在 Actions 页面手动运行，只生成可下载的构建产物。使用前在仓库的 Settings → Secrets and variables → Actions 里添加四个 Secret：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 签名密钥库文件的 Base64 文本 |
+| `ANDROID_KEYSTORE_PASSWORD` | 密钥库口令 |
+| `ANDROID_KEY_ALIAS` | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥口令 |
+
+在 PowerShell 里把密钥库转成 Base64 并复制到剪贴板：
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("<密钥库文件路径>")) | Set-Clipboard
+```
+
+复刻本仓库的人需要使用自己的签名密钥；签名不同的安装包不能互相覆盖升级。
 
 ## 许可证
 

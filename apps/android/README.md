@@ -2,11 +2,17 @@
 
 手机应用是管理端：添加和整理账号、查看验证码、导出备份、管理设备都在这里完成。支持 Android 8 及以上。
 
+## 下载
+
+从 [Releases](https://github.com/chinkeikin/authbox/releases) 下载 `authbox-android.apk`，传到手机上打开安装。安装包里不带服务地址，首次打开时在首页底部的「服务器设置」里填写你部署的地址。
+
+下面的构建和签名只在自行打包时需要。
+
 ## 构建
 
 需要 JDK 17 和 Android SDK 35。设置环境变量 `JAVA_HOME` 和 `ANDROID_HOME`，或在 `apps/android/local.properties` 里写 `sdk.dir`（该文件已被 Git 忽略）。
 
-在 `apps/android` 目录执行，把地址换成自己的服务域名：
+在 `apps/android` 目录执行。`-Pauthbox.serviceOrigin` 把服务地址写进安装包，省略它就由用户在应用里填写：
 
 ```text
 .\gradlew.bat :app:assembleRelease -Pauthbox.serviceOrigin=https://authbox.example.com
