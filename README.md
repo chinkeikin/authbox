@@ -1,65 +1,59 @@
 # AuthBox
 
-AuthBox 是支持加密同步的多设备 2FA 验证器。Android 手机负责账号管理，Chrome 扩展只负责查看、搜索和复制验证码，NAS 主动拉取加密备份。
+AuthBox 是自建的两步验证码（TOTP）工具：验证密钥在自己的设备上加密，云端只保存密文。
 
-第一版已上线自用：服务部署在 Cloudflare Workers Free 的正式域名；Android 1.0.0 使用正式签名，以 Google 账号登录并用一个主密码加密保险库；Chrome 只读扩展以开发者模式加载并接入正式服务，支持仅电脑锁屏时锁定、Windows Hello 快捷解锁和右键菜单填入；家用主机定时拉取加密备份并提供仅局域网可用的管理后台。真实 Google 身份验证器迁移和断云恢复演练已通过，未上架应用商店，其余未做事项见[第一版剩余工作](docs/remaining-work.md)。
+| 组成 | 作用 |
+| --- | --- |
+| Android 应用 | 添加、编辑、整理账号，查看验证码，导出备份 |
+| Chrome 扩展 | 只读查看、搜索、复制验证码，右键填入网页 |
+| 同步服务 | 运行在 Cloudflare Workers 免费套餐上，保存和分发密文 |
+| 家用主机备份 | 定时把加密备份拉到自己的机器上，带一个局域网管理页面 |
 
-## 第一版范围
+登录用 Google 账号，另设一个**主密码**加密保险库。服务端和 Google 都拿不到主密码，也解不开数据。
 
-- Android 完整管理账号、分组、标签、收藏、导入及恢复，iOS 后续增加。
-- Chrome 扩展只读查看、筛选和复制验证码，支持离线取码与自动锁定。
-- 使用 Google 账号登录，另设一个主密码加密保险库。
-- 客户端加密、Cloudflare 同步、版本检查、冲突和回收站处理。
-- 独立账号恢复及保险库解密恢复。
-- NAS 主动下载可离线导入的完整加密备份。
+## 安装顺序
 
-## 文档
+按下面的顺序做，每一步的详细说明在对应目录里。
 
-- [第一版需求与技术方案](docs/requirements-v1.md)
-- [开发路线](docs/roadmap.md)
-- [第一版剩余工作](docs/remaining-work.md)
-- [可行性验证进度与结果](docs/feasibility/README.md)
-- [跨端密码学与备份协议](docs/protocol-v1.md)
-- [业务数据、同步与权限协议](docs/sync-api-v1.md)
-- [协议与真机互通结果](docs/protocol-results.md)
-- [账号与同步服务](services/api/README.md)
-- [服务验证记录](docs/api-results.md)
-- [Android 工程与构建](apps/android/README.md)
-- [Android 真机及云端联调记录](docs/android-results.md)
-- [Android 管理与扫码导入记录](docs/android-management-results.md)
-- [Android 设备与账号安全记录](docs/android-security-results.md)
-- [Android 保险库备份与离线恢复记录](docs/android-backup-results.md)
-- [Android 离线副本接入新账号记录](docs/android-registration-results.md)
-- [Android 冲突处理与历史恢复记录](docs/android-sync-review-results.md)
-- [Android 自动同步记录](docs/android-auto-sync-results.md)
-- [Android 本机保护记录](docs/android-protection-results.md)
-- [Android 主密钥轮换记录](docs/android-key-rotation-results.md)
-- [Chrome 构建与安装](apps/chrome/README.md)
-- [Chrome 验证记录](docs/chrome-results.md)
-- [许可证说明](docs/licensing.md)
+1. [部署同步服务](services/api/README.md)：准备域名、Cloudflare 和 Google 登录，部署一次。
+2. [安装手机应用](apps/android/README.md)：构建并安装，首次登录时设置主密码，保存紧急恢复码。
+3. [安装 Chrome 扩展](apps/chrome/README.md)：按自己的域名构建，在浏览器里加载。
+4. [设置家用主机备份](tools/nas/README.md)：可选，但建议做，这是手机丢失后的退路。
 
-## 仓库组织
+准备环境：Node.js 24.13 或更新版本；构建手机应用另需 JDK 17 和 Android SDK 35。在仓库根目录执行一次：
 
-采用单仓库，按功能落地时建立对应模块：
+```text
+npm ci
+```
+
+## 必须保管好的三样东西
+
+- **主密码**：每台新设备第一次使用时输入。忘了它，只能靠紧急恢复码。
+- **紧急恢复码**：`ABR1-` 开头的一长串，首次设置主密码时只显示一次。请保存在手机以外的地方。
+- **加密备份文件**：家用主机上的 `.authbox-backup` 文件，或从手机手动导出的同类文件。
+
+备份文件加上主密码或紧急恢复码中的任意一个，就能在一台全新的手机上恢复全部账号，不需要联网，也不需要 Google。三样东西不要只放在同一台手机里。
+
+## 手机丢了怎么办
+
+- **Google 账号还能登录**：在新手机安装应用，用 Google 登录，输入主密码，数据自动同步回来。然后在「账号与设备」里撤销旧手机。
+- **Google 登不上或服务不可用**：在新手机安装应用，首页点「从备份文件恢复」，选择备份文件，输入主密码或紧急恢复码。详见[手机应用说明](apps/android/README.md#从备份文件恢复)。
+
+恢复后如果网站不接受验证码，先检查手机的系统时间是否准确。
+
+## 目录
 
 | 路径 | 内容 |
 | --- | --- |
-| `apps/android/` | Kotlin 和 Jetpack Compose 手机客户端 |
-| `apps/chrome/` | JavaScript ESM 和 Manifest V3 只读扩展 |
-| `services/api/` | Cloudflare Workers 认证与同步服务 |
-| `packages/protocol/` | 同步与加密格式、跨端测试向量及 schema |
-| `tools/nas-backup/` | NAS 主动备份程序 |
-| `tools/feasibility/` | 已建立的运行时、真机和环境验证探针 |
-| `docs/` | 需求、方案、开发步骤及运行说明 |
+| `apps/android/` | 手机应用 |
+| `apps/chrome/` | Chrome 扩展 |
+| `services/api/` | 同步服务 |
+| `tools/nas/` | 家用主机备份程序和管理页面 |
+| `packages/protocol/` | 各端共用的加密、备份格式和验证码算法 |
+| `tools/` | 构建、部署和测试脚本 |
 
-`packages/protocol/`、`services/api/`、`apps/android/` 和 `apps/chrome/` 已建立，NAS 业务模块仍为规划目录；可行性探针独立于正式业务工程。
-
-## 开发方式
-
-每个步骤形成可评审的独立改动，完成对应检查后提交并及时推送。提交说明记录改动、验证和限制。真实验证密钥、备份、令牌及部署秘密不进入 Git。
-
-执行 `npm test` 验证协议、Chrome 核心、HTTP 边界、SQLite API 和正式打包入口，执行 `npm run build:api` 生成本地部署包。Android 和 Chrome 构建、合成测试材料及免费云端联调命令见客户端说明；Google 真实授权和 NAS 恢复仍按后续阶段验证。
+修改代码后在根目录运行 `npm test`（服务端、协议和扩展）与 `npm run test:nas`（备份程序）。
 
 ## 许可证
 
-本项目采用标准 GNU Affero General Public License version 3，SPDX 标识为 `AGPL-3.0-only`。完整条款见 [LICENSE](LICENSE)，不附加自定义许可限制。详见[许可证说明](docs/licensing.md)。
+GNU Affero General Public License version 3（`AGPL-3.0-only`），完整条款见 [LICENSE](LICENSE)，第三方组件声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
