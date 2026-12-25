@@ -14,6 +14,7 @@
     "verify:chrome:browser": "node tools/chrome/run-browser.mjs",
     "verify:chrome:google": "node tools/chrome/run-google.mjs",
     "verify:chrome:lifecycle": "node tools/chrome/run-lifecycle.mjs",
+    "verify:chrome:standalone": "node tools/chrome/run-standalone.mjs",
     "verify:chrome:production": "node tools/chrome/check-production.mjs",
     "verify:chrome:cloud": "node --use-env-proxy --env-file=.env.cloudflare tools/api/run-cloud.mjs --chrome",
     "verify:android:app:fixtures": "node tools/android/prepare-fixtures.mjs",
@@ -53,6 +54,8 @@
     "test:api": "node tools/api/run-local.mjs",
     "test:api:google": "node tools/api/run-google-local.mjs",
     "build:api": "node tools/api/build.mjs",
+    "build": "node tools/api/build.mjs",
+    "deploy": "wrangler deploy",
     "deploy:api": "node --use-env-proxy --env-file=.env.cloudflare --env-file=.env.google tools/api/deploy-production.mjs",
     "verify:api:production": "node tools/api/check-production.mjs",
     "verify:api:cloud": "node --use-env-proxy --env-file=.env.cloudflare tools/api/run-cloud.mjs",
@@ -66,10 +69,21 @@
     "wrangler": "4.151.0",
     "ws": "8.21.0"
   },
+  "cloudflare": {
+    "bindings": {
+      "API_ORIGIN": { "description": "服务的 HTTPS 地址，例如 `https://authbox.example.com`。部署后需要给 Worker 绑定同一个自定义域名。" },
+      "GOOGLE_OAUTH_CLIENT_ID": { "description": "Google Cloud 里 Web 应用类型 OAuth 客户端的客户端 ID。" },
+      "GOOGLE_OAUTH_CLIENT_SECRET": { "description": "同一个 OAuth 客户端的客户端密钥。" },
+      "GOOGLE_REGISTRATION_EMAILS": { "description": "允许注册的 Google 邮箱，JSON 数组，全部小写，例如 `[\"you@gmail.com\"]`。" },
+      "CLIENT_ORIGINS": { "description": "允许访问的浏览器来源，保持默认即可。" },
+      "REGISTRATION_INVITE_HASHES": { "description": "保持默认 `[]`。" }
+    }
+  },
   "dependencies": {
     "@noble/hashes": "2.4.0",
     "hash-wasm": "4.12.0",
     "jose": "6.2.12",
+    "jsqr": "1.4.0",
     "otpauth": "9.5.2"
   }
 }

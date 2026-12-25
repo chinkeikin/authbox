@@ -11,6 +11,9 @@ assert.deepEqual(manifest.host_permissions, ['https://api.example.invalid/*']);
 for (const key of ['content_scripts', 'web_accessible_resources', 'externally_connectable', 'oauth2', 'optional_host_permissions']) assert.equal(key in manifest, false);
 assert.equal(manifest.content_security_policy.extension_pages.includes("'unsafe-eval'"), false);
 assert.equal(manifest.content_security_policy.extension_pages.includes("'unsafe-inline'"), false);
+const open = (await buildChrome({ directory: '.cache/chrome/open', origin: '' })).manifest;
+assert.equal('host_permissions' in open, false); assert.deepEqual(open.optional_host_permissions, ['https://*/*']);
+assert.ok(open.content_security_policy.extension_pages.includes('connect-src https:;'));
 const hashes = {};
 for (const file of await readdir(built.directory)) {
   const bytes = await readFile(resolve(built.directory, file)); hashes[file] = createHash('sha256').update(bytes).digest('hex');

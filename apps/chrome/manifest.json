@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AuthBox",
   "version": "0.1.0",
-  "description": "只读查看、筛选和复制 AuthBox 验证码，支持加密离线缓存。",
+  "description": "查看、筛选、复制和填入两步验证码，可连接 AuthBox 服务或在本机独立使用。",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",

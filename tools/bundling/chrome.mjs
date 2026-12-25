@@ -5,11 +5,13 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
 export async function buildChrome({ directory = 'dist/chrome', origin = 'https://api.example.invalid', workerEntry = 'apps/chrome/src/background.mjs' } = {}) {
-  const url = new URL(origin);
-  assert.ok(url.protocol === 'https:' && url.origin === origin);
   const manifest = JSON.parse(await readFile('apps/chrome/manifest.json', 'utf8'));
-  manifest.host_permissions = [`https://${url.hostname}/*`];
-  manifest.content_security_policy.extension_pages = manifest.content_security_policy.extension_pages.replaceAll('https://api.example.invalid', origin);
+  if (origin) {
+    const url = new URL(origin);
+    assert.ok(url.protocol === 'https:' && url.origin === origin);
+    manifest.host_permissions = [`https://${url.hostname}/*`];
+  } else { delete manifest.host_permissions; manifest.optional_host_permissions = ['https://*/*']; }
+  manifest.content_security_policy.extension_pages = manifest.content_security_policy.extension_pages.replaceAll('https://api.example.invalid', origin || 'https:');
   const output = resolve(directory); await mkdir(output, { recursive: true });
   await build({ entryPoints: { background: workerEntry, ui: 'apps/chrome/src/ui.mjs' }, outdir: output,
     bundle: true, format: 'esm', platform: 'browser', target: 'chrome116', legalComments: 'inline',

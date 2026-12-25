@@ -1,7 +1,8 @@
-import { authenticateBackup, inspectBackup, restoreBackup } from '../../../packages/protocol/src/backup.mjs';
-import { validateVaultEntities, username, loginPassword } from '../../../packages/protocol/src/business.mjs';
+import { authenticateBackup, createBackup, inspectBackup, restoreBackup } from '../../../packages/protocol/src/backup.mjs';
+import { validateBusinessEntity, validateVaultEntities, username, loginPassword } from '../../../packages/protocol/src/business.mjs';
 import { base64url, canonical, fields, unbase64url, uuid, utf8 } from '../../../packages/protocol/src/encoding.mjs';
 import { generateTotp } from '../../../packages/protocol/src/totp.mjs';
+import { createVault, sealRecord } from '../../../packages/protocol/src/vault.mjs';
 import { openQuick, sealQuick, validateQuick } from './quick.mjs';
 
 const MAX_BYTES = 1024 * 1024;
@@ -14,6 +15,7 @@ export class ReaderError extends Error {
   constructor(code, message, status = 0) { super(message); this.code = code; this.status = status; }
 }
 const fail = (condition, code, message) => { if (!condition) throw new ReaderError(code, message); };
+const totpKey = (value) => canonical([value.secret, value.algorithm, value.digits, value.period]);
 export function apiOrigin(value) {
   const url = new URL(value);
   fail(url.protocol === 'https:' && url.origin === value && !url.username && !url.password,
@@ -60,7 +62,7 @@ export class ReaderController {
         fail(stored.auth.user.id === stored.account.userId, 'invalid_state', '本机会话账号身份不一致');
       }
       for (const encoded of [stored.backup, stored.candidate].filter((value) => value !== null)) {
-        fail(stored.account && typeof encoded === 'string' && utf8(encoded).length <= MAX_BYTES, 'invalid_state', '本机加密缓存大小或身份不正确');
+        fail(typeof encoded === 'string' && utf8(encoded).length <= MAX_BYTES, 'invalid_state', '本机加密缓存大小或身份不正确');
       }
     }
     this.state = stored ?? defaults();
@@ -81,6 +83,8 @@ export class ReaderController {
         case 'quick-enable': return this.quickEnable(value);
         case 'quick-unlock': return this.unlock({ secret: value.secret });
         case 'quick-disable': await this.storage.local.remove('quick'); return this.status();
+        case 'local-create': return this.localCreate(value);
+        case 'local-add': return this.localAdd(value);
         case 'list': return this.list(value);
         case 'copy': return this.copy(value);
         case 'touch': return this.touch();
@@ -94,17 +98,67 @@ export class ReaderController {
     };
     const result = this.tail.then(run, run); this.tail = result.catch(() => {}); return result;
   }
+  local() { return !this.state.account && Boolean(this.state.backup); }
+  async owner() { return this.state.account?.userId ?? (this.state.backup ? (await inspectBackup(this.state.backup)).vaultId : null); }
+  async localStore(vmk, header, records, existing, items) {
+    fail(Array.isArray(items) && items.length >= 1 && items.length <= 1000, 'invalid_import', '没有可导入的账号');
+    const revision = header.revision + 1; const seen = new Set(existing.map(totpKey)); const next = [...records];
+    let order = existing.reduce((highest, payload) => Math.max(highest, payload.order + 1), 0);
+    for (const item of items) {
+      let payload; const metadata = { id: crypto.randomUUID(), type: 'account', revision };
+      try {
+        fields(item, ['issuer', 'account', 'secret', 'algorithm', 'digits', 'period']);
+        payload = { schemaVersion: 1, issuer: item.issuer, name: '', account: item.account, secret: item.secret, algorithm: item.algorithm,
+          digits: item.digits, period: item.period, groupId: null, tagIds: [], favorite: false, order, notes: '', deletedAt: null };
+        validateBusinessEntity(metadata, payload);
+      } catch { throw new ReaderError('invalid_import', '导入的账号不符合规则'); }
+      if (seen.has(totpKey(payload))) continue;
+      seen.add(totpKey(payload)); order++;
+      next.push(await sealRecord(vmk, { vaultId: header.vaultId, id: metadata.id, type: 'account', revision, keyGeneration: header.keyGeneration }, payload));
+    }
+    const added = next.length - records.length;
+    if (!added) return { encoded: null, added, skipped: items.length };
+    next.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const encoded = await createBackup(vmk, { magic: 'AUTHBOX-BACKUP', version: 1, vaultId: header.vaultId, revision, keyGeneration: header.keyGeneration,
+      createdAt: new Date(this.now()).toISOString(), appVersion: '0.1.0', wraps: header.wraps, entities: next });
+    fail(utf8(encoded).length <= MAX_BYTES, 'response_size', '本机保险库超过大小限制');
+    return { encoded, added, skipped: items.length - added };
+  }
+  async localCreate({ password, accounts }) {
+    fail(!this.state.account && !this.state.auth && !this.state.backup && !this.state.candidate, 'local_unavailable', '本机已有数据，请先清除本机数据');
+    fail(typeof password === 'string' && password.isWellFormed() && utf8(password).length >= 8 && utf8(password).length <= 1024, 'invalid_password', '本机密码至少需要 8 个字符');
+    const created = await createVault(password); let result;
+    try {
+      result = await this.localStore(created.vmk, { vaultId: created.vaultId, keyGeneration: 1, wraps: created.wraps, revision: 0 }, [], [], accounts);
+      await this.save({ ...this.state, backup: result.encoded, sync: { ...this.state.sync, status: 'local' } });
+    } finally { created.vmk.fill(0); }
+    return { ...await this.unlock({ password, cached: true }), added: result.added, skipped: result.skipped };
+  }
+  async localAdd({ accounts }) {
+    fail(this.local(), 'local_unavailable', '已连接服务，请在手机上添加账号');
+    const epoch = this.epoch; const { vault, unlock } = await this.open();
+    const header = await inspectBackup(this.state.backup);
+    const result = await this.localStore(vault.vmk, header, header.entities,
+      vault.entities.filter((item) => item.metadata.type === 'account').map((item) => item.payload), accounts);
+    if (result.encoded) {
+      fail(epoch === this.epoch, 'locked', '保险库已锁定，请重新解锁');
+      await this.save({ ...this.state, backup: result.encoded });
+      unlock.digest = (await inspectBackup(result.encoded)).digest; await this.storage.session.set({ unlock });
+      this.opened?.vmk.fill(0); this.opened = null;
+    }
+    return { ...await this.status(), added: result.added, skipped: result.skipped };
+  }
   idleSpan() { return this.state.preferences.idleMinutes ? this.state.preferences.idleMinutes * 60000 : NO_IDLE_LOCK; }
   async quickState() {
     const value = (await this.storage.local.get('quick')).quick;
     if (!value) return null;
-    try { validateQuick(value); fail(value.userId === this.state.account?.userId, 'invalid_quick', '快捷解锁与当前账号不一致'); return value; }
+    try { validateQuick(value); fail(value.userId === await this.owner(), 'invalid_quick', '快捷解锁与当前账号不一致'); return value; }
     catch { await this.storage.local.remove('quick'); return null; }
   }
   async quickEnable({ credentialId, salt, secret }) {
     const { vault } = await this.open();
     const key = unbase64url(secret, 32);
-    try { await this.storage.local.set({ quick: await sealQuick(vault.vmk, { userId: this.state.account.userId, credentialId, salt }, key) }); }
+    try { await this.storage.local.set({ quick: await sealQuick(vault.vmk, { userId: await this.owner(), credentialId, salt }, key) }); }
     finally { key.fill(0); }
     return this.status();
   }
@@ -139,8 +193,8 @@ export class ReaderController {
     const backup = this.state.backup ? await inspectBackup(this.state.backup) : null;
     const candidate = this.state.candidate ? await inspectBackup(this.state.candidate) : null;
     const quick = await this.quickState();
-    return { account: this.state.account, deviceId: this.state.auth?.device.id ?? null,
-      needsLogin: !this.state.auth || this.state.refreshUncertain, googlePending: Boolean(google), unlocked: Boolean(unlock), unlockId: unlock?.id ?? null,
+    return { account: this.state.account, deviceId: this.state.auth?.device.id ?? null, local: this.local(),
+      needsLogin: !this.local() && (!this.state.auth || this.state.refreshUncertain), googlePending: Boolean(google), unlocked: Boolean(unlock), unlockId: unlock?.id ?? null,
       expiresAt: unlock?.expiresAt ?? null, revision: backup?.revision ?? null, keyGeneration: backup?.keyGeneration ?? null,
       candidateRevision: candidate?.revision ?? null, hasCache: Boolean(backup), hasCandidate: Boolean(candidate),
       preferences: this.state.preferences, sync: this.state.sync,
@@ -189,6 +243,7 @@ export class ReaderController {
   }
 
   async googleCapability(origin) {
+    if (this.local()) return false;
     try {
       const result = JSON.parse(await this.network('/v1/auth/google/status', null, null, origin));
       return result.enabled === true;
@@ -196,6 +251,7 @@ export class ReaderController {
   }
 
   async googleStart(origin) {
+    fail(!this.local(), 'local_unavailable', '本机已有独立导入的数据，请先清除本机数据');
     fail(!this.state.auth || this.state.refreshUncertain, 'already_logged_in', '已登录，请先退出当前会话');
     fail(!this.state.account || this.state.account.origin === origin, 'account_switch', '更换服务前，请先清除本机数据');
     const result = JSON.parse(await this.network('/v1/auth/google/start', { deviceName: 'AuthBox Chrome', publicKey: null }, null, origin));
@@ -252,6 +308,7 @@ export class ReaderController {
   }
   async login({ origin, user, password }) {
     apiOrigin(origin); username(user); loginPassword(password);
+    fail(!this.local(), 'local_unavailable', '本机已有独立导入的数据，请先清除本机数据');
     const owner = this.state.account;
     fail(!owner || (owner.origin === origin && owner.username === user), 'account_switch', '更换账号或服务前，请先清除本机数据');
     const epoch = this.epoch;
@@ -287,7 +344,7 @@ export class ReaderController {
   }
   async synchronize(manual) {
     const now = this.now();
-    if (!manual && now < this.state.sync.nextAttempt) return this.status();
+    if (this.local() || (!manual && now < this.state.sync.nextAttempt)) return this.status();
     const epoch = this.epoch;
     try {
       const token = await this.access();

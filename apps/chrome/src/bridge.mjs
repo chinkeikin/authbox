@@ -38,11 +38,11 @@ export function startBackground(request = (input, options) => fetch(input, optio
       return true;
     }
     if (message?.type === 'lock') controller.invalidate();
-    if (message?.type === 'login' && message.value?.origin !== AUTHBOX_API_ORIGIN) {
-      reply({ ok: false, code: 'wrong_origin', message: '服务地址与安装包配置不一致' }); return false;
-    }
-    const value = ['google-capability', 'google-start', 'google-complete'].includes(message?.type) ? { origin: AUTHBOX_API_ORIGIN } : message?.value;
-    ready.then(() => controller.dispatch(message?.type, value)).then((value) => reply({ ok: true, value }), (error) => {
+    ready.then(async () => {
+      const origin = AUTHBOX_API_ORIGIN || ((await chrome.storage.local.get('origin')).origin ?? '');
+      if (message?.type === 'login' && message.value?.origin !== origin) throw new ReaderError('wrong_origin', '服务地址与本机配置不一致');
+      return controller.dispatch(message?.type, ['google-capability', 'google-start', 'google-complete'].includes(message?.type) ? { origin } : message?.value);
+    }).then((value) => reply({ ok: true, value }), (error) => {
       reply({ ok: false, code: error instanceof ReaderError ? error.code : 'invalid_data',
         message: error instanceof ReaderError ? error.message : '数据校验失败，原加密缓存已保留' });
     });
