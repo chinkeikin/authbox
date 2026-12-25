@@ -15,7 +15,6 @@ export function startBackground(request = (input, options) => fetch(input, optio
   const hidden = () => {
     if (views.size && [...views].some((view) => view.active)) return;
     controller.invalidate();
-    ready.then(() => controller.dispatch('inactive')).catch(() => {});
   };
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'authbox-view' || !allowed(port.sender)) { port.disconnect(); return; }
@@ -23,7 +22,7 @@ export function startBackground(request = (input, options) => fetch(input, optio
     port.onMessage.addListener((message) => {
       if (typeof message?.active !== 'boolean') return;
       view.active = message.active;
-      if (!view.active) hidden(); else ready.then(() => controller.dispatch('active')).catch(() => {});
+      if (!view.active) hidden();
     });
     port.onDisconnect.addListener(() => { views.delete(view); hidden(); });
   });

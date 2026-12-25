@@ -16,22 +16,16 @@ try {
   let page = await browser.page(); await login(page, fixture.account); await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
   await nativePopup(browser, page, resolve(fixture.directory, 'actual-popup.png'));
   await page.goto('about:blank'); await page.close(); page = await browser.page();
-  await page.waitForSelector('#unlock-form:not([hidden])');
-  passed('Real Chrome toolbar action opens the popup; leaving all active extension windows locks by default');
-  await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
-  await page.locator('#settings summary').click(); await page.locator('#idle').selectOption('1'); await page.locator('#background').selectOption('-1');
+  await waitRows(page, 1);
+  passed('Real Chrome toolbar action opens the popup; closing every extension window keeps the vault unlocked until the idle deadline');
+  await page.locator('#settings summary').click(); await page.locator('#idle').selectOption('1');
   await page.locator('#apply-settings').click(); await page.waitForSelector('#unlock-form:not([hidden])');
   await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
   console.log('Waiting for the real 60-second idle deadline; automatic rendering must not extend it');
   await page.waitForSelector('#unlock-form:not([hidden])', { timeout: 70000 });
   assert.equal(await page.locator('#accounts .code').count(), 0); assert.equal((await message(page, 'status')).value.unlocked, false);
   passed('Real 60-second inactivity locks the view even while code countdown and synchronization checks continue');
-  await page.locator('#idle').selectOption('5'); await page.locator('#background').selectOption('30'); await page.locator('#apply-settings').click();
-  await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
-  await page.goto('about:blank'); console.log('Waiting for the real 30-second background grace');
-  await page.waitForTimeout(31000); await page.close(); page = await browser.page();
-  await page.waitForSelector('#unlock-form:not([hidden])'); assert.equal((await message(page, 'status')).value.unlocked, false);
-  passed('Real 30-second background grace expires while the extension view is closed');
+  await page.locator('#idle').selectOption('5'); await page.locator('#apply-settings').click();
   await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
   await page.evaluate(() => chrome.runtime.reload()).catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 1000));
   page = await browser.page(); await page.waitForSelector('#unlock-form:not([hidden])');
@@ -58,7 +52,7 @@ try {
   assert.ok(['unavailable', 'rejected'].includes(external));
   passed('Ordinary web page cannot invoke extension vault messages');
   const report = { generatedAt: new Date().toISOString(), browser: browser.context.browser().version(), checks: results.length, results,
-    realIdleSeconds: 60, realBackgroundSeconds: 30, actualPopup: true, actualReload: true, directory: fixture.directory };
+    realIdleSeconds: 60, actualPopup: true, actualReload: true, directory: fixture.directory };
   await writeFile('.cache/chrome/lifecycle-report.json', JSON.stringify(report, null, 2) + '\n'); console.log(JSON.stringify(report));
 } catch (error) {
   const pages = browser?.context.pages() ?? []; console.log(JSON.stringify({ failure: error.message, pages: pages.map((page) => page.url()) }));

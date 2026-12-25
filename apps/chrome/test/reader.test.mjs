@@ -152,11 +152,12 @@ test('new generation requires new password and never silently overwrites old cac
   } finally { rotation.vmk.fill(0); }
 });
 
-test('background grace, idle expiry and clock rollback are checked before using keys', async () => {
-  const t = setup(); await t.ready(); await t.reader.dispatch('inactive'); assert.equal((await t.reader.dispatch('status')).unlocked, false);
-  await t.reader.dispatch('preferences', { idleMinutes: 1, backgroundSeconds: 30, theme: 'dark' });
-  await t.reader.dispatch('unlock', { password: fixturePassword }); await t.reader.dispatch('inactive');
-  t.advance(31000); await t.reader.dispatch('active'); assert.equal((await t.reader.dispatch('status')).unlocked, false);
+test('idle expiry and clock rollback are checked before using keys', async () => {
+  const t = setup(); await t.ready();
+  await t.reader.dispatch('preferences', { idleMinutes: 1, theme: 'dark' });
+  await t.reader.dispatch('unlock', { password: fixturePassword });
+  t.advance(59000); assert.equal((await t.reader.dispatch('status')).unlocked, true);
+  t.advance(60000); assert.equal((await t.reader.dispatch('status')).unlocked, false);
   await t.reader.dispatch('unlock', { password: fixturePassword }); t.advance(-1000);
   await assert.rejects(t.reader.dispatch('list'), { code: 'locked' });
 });
@@ -174,8 +175,8 @@ test('quick unlock wraps the key under a device secret, fails closed and system-
   assert.equal((await t.reader.dispatch('status')).unlocked, false);
   assert.equal((await t.reader.dispatch('quick-unlock', { secret })).unlocked, true);
   assert.ok((await t.reader.dispatch('list', { favorites: false })).rows.length > 0);
-  await t.reader.dispatch('preferences', { idleMinutes: 0, backgroundSeconds: 0, theme: 'system' });
-  await t.reader.dispatch('quick-unlock', { secret }); await t.reader.dispatch('inactive'); t.advance(86400000);
+  await t.reader.dispatch('preferences', { idleMinutes: 0, theme: 'system' });
+  await t.reader.dispatch('quick-unlock', { secret }); t.advance(86400000);
   assert.equal((await t.reader.dispatch('status')).unlocked, true);
   assert.equal((await t.reader.dispatch('lock')).unlocked, false);
   const other = setup(); await other.ready(); other.storage.local.values.quick = t.storage.local.values.quick;

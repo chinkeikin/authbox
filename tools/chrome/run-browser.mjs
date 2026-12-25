@@ -62,7 +62,7 @@ try {
   for (const command of ['edit', 'import', 'export', 'approve', 'rotate']) assert.equal((await message(page, command)).ok, false);
   passed('Actual Chrome reader token is denied all eight management routes; extension has no mutation or export commands');
   await page.locator('#settings summary').click();
-  await page.locator('#background').selectOption('-1'); await page.locator('#apply-settings').click();
+  await page.locator('#apply-settings').click();
   await page.waitForSelector('#unlock-form:not([hidden])'); await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
   const deadline = (await page.evaluate(() => chrome.storage.session.get('unlock'))).unlock.expiresAt;
   const current = JSON.parse(fixture.fixture.backup); const { digest, manifest, ...body } = current;

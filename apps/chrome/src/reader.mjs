@@ -7,7 +7,7 @@ import { openQuick, sealQuick, validateQuick } from './quick.mjs';
 const MAX_BYTES = 1024 * 1024;
 const NO_IDLE_LOCK = 30 * 86400000;
 const defaults = () => ({ version: 1, account: null, auth: null, backup: null, candidate: null, refreshUncertain: false,
-  preferences: { idleMinutes: 5, backgroundSeconds: 0, theme: 'system' },
+  preferences: { idleMinutes: 5, theme: 'system' },
   sync: { status: 'none', lastSuccessAt: null, observedRevision: null, failures: 0, nextAttempt: 0 } });
 
 export class ReaderError extends Error {
@@ -51,7 +51,7 @@ export class ReaderController {
     if (stored) {
       fields(stored, Object.keys(defaults()));
       const p = stored.preferences;
-      fail([0, 1, 5, 15].includes(p.idleMinutes) && [0, 30, -1].includes(p.backgroundSeconds) && ['system', 'light', 'dark'].includes(p.theme),
+      fail([0, 1, 5, 15].includes(p.idleMinutes) && ['system', 'light', 'dark'].includes(p.theme),
         'invalid_state', '本机锁定设置损坏，请重新安装扩展或清除其数据');
       if (stored.account) { apiOrigin(stored.account.origin); username(stored.account.username); uuid(stored.account.userId); }
       if (stored.auth) {
@@ -86,8 +86,6 @@ export class ReaderController {
         case 'touch': return this.touch();
         case 'sync': return this.synchronize(Boolean(value.manual));
         case 'lock': await this.clearUnlock(); return this.status();
-        case 'inactive': return this.inactive();
-        case 'active': return this.active();
         case 'preferences': return this.preferences(value);
         case 'logout': return this.logout();
         case 'forget': return this.forget(value);
@@ -122,14 +120,13 @@ export class ReaderController {
     const value = (await this.storage.session.get('unlock')).unlock;
     if (!value) return null;
     try {
-      fields(value, ['id', 'vmk', 'digest', 'expiresAt', 'lastSeenAt', 'backgroundUntil']); uuid(value.id);
+      fields(value, ['id', 'vmk', 'digest', 'expiresAt', 'lastSeenAt']); uuid(value.id);
       unbase64url(value.vmk, 32); unbase64url(value.digest, 32);
       fail(Number.isSafeInteger(value.expiresAt) && Number.isSafeInteger(value.lastSeenAt) && value.lastSeenAt > 0
-        && value.expiresAt > value.lastSeenAt && value.expiresAt - value.lastSeenAt <= this.idleSpan()
-        && (value.backgroundUntil === null || Number.isSafeInteger(value.backgroundUntil)), 'invalid_unlock', '本机解锁状态不正确');
+        && value.expiresAt > value.lastSeenAt && value.expiresAt - value.lastSeenAt <= this.idleSpan(), 'invalid_unlock', '本机解锁状态不正确');
     } catch { await this.clearUnlock(); return null; }
     const now = this.now();
-    if (now < value.lastSeenAt || now >= value.expiresAt || (value.backgroundUntil !== null && now >= value.backgroundUntil)
+    if (now < value.lastSeenAt || now >= value.expiresAt
       || !this.state.backup || value.digest !== (await inspectBackup(this.state.backup)).digest) {
       await this.clearUnlock(); return null;
     }
@@ -315,7 +312,7 @@ export class ReaderController {
           catch (error) { opened?.vmk.fill(0); throw error; }
           finally { key.fill(0); }
           try {
-            if (epoch === this.epoch && this.now() < unlock.expiresAt && (unlock.backgroundUntil === null || this.now() < unlock.backgroundUntil)) {
+            if (epoch === this.epoch && this.now() < unlock.expiresAt) {
               await this.save({ ...this.state, backup: encoded, candidate: null });
               unlock.digest = header.digest; await this.storage.session.set({ unlock });
               if (epoch !== this.epoch) await this.clearUnlock();
@@ -351,7 +348,7 @@ export class ReaderController {
       const header = await inspectBackup(encoded);
       const now = this.now();
       const value = { id: crypto.randomUUID(), vmk: base64url(opened.vmk), digest: header.digest,
-        expiresAt: now + this.idleSpan(), lastSeenAt: now, backgroundUntil: null };
+        expiresAt: now + this.idleSpan(), lastSeenAt: now };
       if (!cached) await this.save({ ...this.state, backup: encoded, candidate: null,
         sync: { ...this.state.sync, status: this.state.sync.status === 'unlock_required' ? 'current' : this.state.sync.status } });
       await this.storage.session.set({ unlock: value });
@@ -416,30 +413,14 @@ export class ReaderController {
     const unlock = await this.unlockState();
     if (unlock) {
       const now = this.now();
-      unlock.lastSeenAt = now; unlock.expiresAt = now + this.idleSpan(); unlock.backgroundUntil = null;
+      unlock.lastSeenAt = now; unlock.expiresAt = now + this.idleSpan();
       await this.storage.session.set({ unlock }); await this.alarm(unlock.expiresAt);
     }
     return this.status();
   }
-  async inactive() {
-    const unlock = await this.unlockState();
-    if (!unlock) return this.status();
-    const seconds = this.state.preferences.idleMinutes ? this.state.preferences.backgroundSeconds : -1;
-    if (seconds === 0) { await this.clearUnlock(); return this.status(); }
-    if (seconds > 0) {
-      unlock.backgroundUntil = Math.min(unlock.backgroundUntil ?? Number.MAX_SAFE_INTEGER, this.now() + seconds * 1000);
-      await this.storage.session.set({ unlock }); await this.alarm(Math.min(unlock.expiresAt, unlock.backgroundUntil));
-    }
-    return this.status();
-  }
-  async active() {
-    const unlock = await this.unlockState();
-    if (unlock) { unlock.backgroundUntil = null; await this.storage.session.set({ unlock }); await this.alarm(unlock.expiresAt); }
-    return this.status();
-  }
   async preferences(value) {
-    fields(value, ['idleMinutes', 'backgroundSeconds', 'theme']);
-    fail([0, 1, 5, 15].includes(value.idleMinutes) && [0, 30, -1].includes(value.backgroundSeconds)
+    fields(value, ['idleMinutes', 'theme']);
+    fail([0, 1, 5, 15].includes(value.idleMinutes)
       && ['system', 'light', 'dark'].includes(value.theme), 'invalid_preferences', '本机设置不正确');
     await this.clearUnlock(); await this.save({ ...this.state, preferences: value }); return this.status();
   }

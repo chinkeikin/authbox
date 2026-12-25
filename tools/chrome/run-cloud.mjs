@@ -36,10 +36,10 @@ export async function runChromeCloud({ origin, fixtureToken, invite }) {
       globalThis.authboxTestEvents = [];
       for (const kind of ['focus', 'blur', 'visibilitychange']) window.addEventListener(kind, () => globalThis.authboxTestEvents.push({ kind, time: Date.now(), focused: document.hasFocus() }));
       chrome.storage.onChanged.addListener((change, area) => { if (area === 'session' && change.unlock) globalThis.authboxTestEvents.push({ kind: 'unlock-state', time: Date.now(),
-        removed: !change.unlock.newValue, expiresAt: change.unlock.oldValue?.expiresAt, backgroundUntil: change.unlock.oldValue?.backgroundUntil }); });
+        removed: !change.unlock.newValue, expiresAt: change.unlock.oldValue?.expiresAt }); });
     });
     await login(page, account); await unlock(page, account.vaultPassword); await waitRows(page, 1);
-    await page.locator('#settings summary').click(); await page.locator('#background').selectOption('-1'); await page.locator('#apply-settings').click();
+    await page.locator('#settings summary').click(); await page.locator('#apply-settings').click();
     await page.waitForSelector('#unlock-form:not([hidden])'); await unlock(page, account.vaultPassword); await waitRows(page, 1);
     const stored = await page.evaluate(() => chrome.storage.local.get('reader')); const token = stored.reader.auth.session.accessToken;
     assert.equal(stored.reader.auth.device.role, 'reader');
