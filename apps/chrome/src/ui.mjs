@@ -168,7 +168,9 @@ confirmed.addEventListener('change', () => { confirmForget.disabled = !confirmed
 confirmation.append(element('h2', '清除本机数据'), element('p', '云端保险库不会被修改。重新取码需要登录并下载，或使用其他已有设备。'), confirmationLabel, confirmForget, button('取消', () => confirmation.close()));
 confirmation.addEventListener('close', () => { confirmed.checked = false; confirmForget.disabled = true; });
 syncBar.prepend(identity);
-root.replaceChildren(heading, banner, loginForm, unlockForm, sleeping, vault, syncBar, settings, confirmation);
+const loading = element('p', '正在打开保险库…', 'empty');
+for (const node of [lock, loginForm, unlockForm, sleeping, vault, syncBar, settings]) node.hidden = true;
+root.replaceChildren(heading, banner, loading, loginForm, unlockForm, sleeping, vault, syncBar, settings, confirmation);
 if (popup) document.body.classList.add('popup');
 
 function hide() {
@@ -191,7 +193,7 @@ async function synchronize(manual, nested = false) {
   await run(action, manual ? '已检查云端版本' : '');
 }
 function renderStatus(value) {
-  status = value;
+  status = value; loading.hidden = true; syncBar.hidden = settings.hidden = false;
   identity.textContent = value.account?.username ?? '未登录'; identity.title = AUTHBOX_API_ORIGIN;
   if (hello && !helloStarted && value.quick && !value.unlocked) { helloStarted = true; setTimeout(() => quickUnlock.click()); }
   quickUnlock.hidden = divider.hidden = !value.quick; unlockButton.classList.toggle('primary', !value.quick);
@@ -249,7 +251,7 @@ async function refresh() {
       const currentEpoch = epoch; const list = await call('list', filters);
       if (currentEpoch === epoch && active && list.unlockId === value.unlockId && Date.now() < list.expiresAt) renderList(list);
     }
-  } catch (error) { hide(); announce(error.message, true); }
+  } catch (error) { hide(); loading.hidden = true; announce(error.message, true); }
   finally { rendering = false; }
 }
 async function copy(id) {
