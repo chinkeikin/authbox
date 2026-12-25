@@ -39,6 +39,25 @@ try {
   await page.locator('#group').selectOption('all'); await page.locator('#tag').selectOption(fixture.fixture.payloads.find((item) => item.type === 'tag').id); await waitRows(page, 2);
   await page.locator('#tag').selectOption('all'); await page.locator('#favorites').click(); await waitRows(page, 1);
   passed('Favorites, all accounts, notes and label search, groups, tags and deleted-account exclusion; labels render as text');
+  const target = await browser.context.newPage(); await target.goto(fixture.origin + '/health');
+  await target.evaluate(() => {
+    document.body.replaceChildren(...['single', 'a', 'b', 'c', 'd', 'e', 'f'].map((id) => { const node = document.createElement('input'); node.id = id; if (id !== 'single') node.maxLength = 1; return node; }));
+    document.querySelector('#single').focus();
+  });
+  const worker = browser.context.serviceWorkers().find((item) => item.url().startsWith(`chrome-extension://${built.id}/`));
+  const favoriteAccount = fixture.fixture.payloads.find((item) => item.type === 'account' && item.payload.favorite && item.payload.deletedAt === null);
+  const fill = () => worker.evaluate(async ({ id, origin }) => {
+    const tab = (await chrome.tabs.query({})).find((item) => item.url?.startsWith(origin + '/health'));
+    chrome.contextMenus.onClicked.dispatch({ menuItemId: `account:${id}`, frameId: 0, editable: true }, tab);
+  }, { id: favoriteAccount.id, origin: fixture.origin });
+  const expected = () => [Date.now(), Date.now() - 2000].map((time) => generateTotp(favoriteAccount.payload, time).code);
+  await fill(); await target.waitForFunction(() => document.querySelector('#single').value.length > 0);
+  assert.ok(expected().includes(await target.locator('#single').inputValue()));
+  await target.locator('#a').focus(); await fill(); await target.waitForFunction(() => document.querySelector('#f').value.length > 0);
+  const boxes = (await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => target.locator('#' + id).inputValue()))).join('');
+  assert.ok(expected().some((code) => code.startsWith(boxes)) && boxes.length === 6);
+  await target.close(); await page.bringToFront(); await waitRows(page, 1);
+  passed('Context menu selection writes the current TOTP into the focused field and across single-digit boxes of the active tab');
   const codeButton = page.locator('#accounts .code').first();
   await browser.context.grantPermissions(['clipboard-read']);
   await codeButton.click(); await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('已复制'));

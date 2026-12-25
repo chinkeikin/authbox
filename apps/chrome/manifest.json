@@ -8,6 +8,9 @@
     "storage",
     "alarms",
     "idle",
+    "contextMenus",
+    "activeTab",
+    "scripting",
     "clipboardWrite"
   ],
   "host_permissions": [

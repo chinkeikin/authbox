@@ -6,7 +6,7 @@ import { buildChrome } from '../bundling/chrome.mjs';
 
 const built = await buildChrome(); const manifest = built.manifest;
 assert.equal(manifest.manifest_version, 3); assert.equal(manifest.background.type, 'module');
-assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'idle', 'clipboardWrite']);
+assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'idle', 'contextMenus', 'activeTab', 'scripting', 'clipboardWrite']);
 assert.deepEqual(manifest.host_permissions, ['https://api.example.invalid/*']);
 for (const key of ['content_scripts', 'web_accessible_resources', 'externally_connectable', 'oauth2', 'optional_host_permissions']) assert.equal(key in manifest, false);
 assert.equal(manifest.content_security_policy.extension_pages.includes("'unsafe-eval'"), false);
