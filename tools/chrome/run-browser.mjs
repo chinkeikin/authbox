@@ -93,7 +93,21 @@ try {
   await unlock(page, fixture.account.vaultPassword); await waitRows(page, 1);
   passed('Browser restart clears unlock state; existing encrypted cache decrypts and generates codes with the API unavailable');
   await page.screenshot({ path: resolve(fixture.directory, 'offline-window.png'), fullPage: true });
+  const webauthn = await browser.context.newCDPSession(page); await webauthn.send('WebAuthn.enable');
+  await webauthn.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal',
+    hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true } });
+  assert.equal(await page.locator('#quick-unlock').isVisible(), false);
+  await page.locator('#settings summary').click(); await page.locator('#quick-toggle').click();
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('已开启'));
+  const vmk = (await page.evaluate(() => chrome.storage.session.get('unlock'))).unlock.vmk;
+  assert.equal(JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null))).includes(vmk), false);
+  await page.locator('#settings summary').click();
   await page.locator('#lock').click(); await page.waitForSelector('#unlock-form:not([hidden])');
+  await page.locator('#quick-unlock').click(); await page.waitForSelector('#vault:not([hidden])', { timeout: 20000 }); await waitRows(page, 1);
+  await page.screenshot({ path: resolve(fixture.directory, 'quick-window.png'), fullPage: true });
+  passed('Platform authenticator with PRF enables quick unlock offline, stores no plaintext key and reopens the vault without the password');
+  await page.locator('#lock').click(); await page.waitForSelector('#unlock-form:not([hidden])');
+  await page.screenshot({ path: resolve(fixture.directory, 'locked-window.png'), fullPage: true });
   assert.equal(await page.locator('#accounts .code').count(), 0);
   await page.locator('#settings summary').click(); await page.locator('#forget').click();
   assert.equal(await page.getByRole('button', { name: '确认清除', exact: true }).isDisabled(), true);

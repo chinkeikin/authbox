@@ -161,6 +161,29 @@ test('background grace, idle expiry and clock rollback are checked before using 
   await assert.rejects(t.reader.dispatch('list'), { code: 'locked' });
 });
 
+test('quick unlock wraps the key under a device secret, fails closed and system-lock-only mode ignores idle time', async () => {
+  const t = setup(); await t.ready();
+  const secret = base64url(randomBytes(32)); const credentialId = base64url(randomBytes(32)); const salt = base64url(randomBytes(32));
+  assert.equal((await t.reader.dispatch('status')).quick, null);
+  assert.deepEqual((await t.reader.dispatch('quick-enable', { credentialId, salt, secret })).quick, { credentialId, salt });
+  const stored = JSON.stringify(t.storage.local.values.quick);
+  assert.equal(stored.includes(secret), false); assert.equal(stored.includes(t.storage.session.values.unlock.vmk), false);
+  await t.reader.dispatch('lock');
+  await assert.rejects(t.reader.dispatch('quick-enable', { credentialId, salt, secret }), { code: 'locked' });
+  await assert.rejects(t.reader.dispatch('quick-unlock', { secret: base64url(randomBytes(32)) }), { code: 'unlock_failed' });
+  assert.equal((await t.reader.dispatch('status')).unlocked, false);
+  assert.equal((await t.reader.dispatch('quick-unlock', { secret })).unlocked, true);
+  assert.ok((await t.reader.dispatch('list', { favorites: false })).rows.length > 0);
+  await t.reader.dispatch('preferences', { idleMinutes: 0, backgroundSeconds: -1, theme: 'system' });
+  await t.reader.dispatch('quick-unlock', { secret }); await t.reader.dispatch('inactive'); t.advance(86400000);
+  assert.equal((await t.reader.dispatch('status')).unlocked, true);
+  assert.equal((await t.reader.dispatch('lock')).unlocked, false);
+  const other = setup(); await other.ready(); other.storage.local.values.quick = t.storage.local.values.quick;
+  assert.equal((await other.reader.dispatch('status')).quick, null); assert.equal(other.storage.local.values.quick, undefined);
+  await t.reader.dispatch('quick-disable');
+  await assert.rejects(t.reader.dispatch('quick-unlock', { secret }), { code: 'quick_unavailable' });
+});
+
 test('immediate lock cancels late decrypt and late sync cannot restore plaintext', async () => {
   const t = setup(); await t.ready();
   t.api.backup = await newer(); let release; let entered;

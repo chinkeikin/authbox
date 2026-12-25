@@ -2,8 +2,10 @@ import { authenticateBackup, inspectBackup, restoreBackup } from '../../../packa
 import { validateVaultEntities, username, loginPassword } from '../../../packages/protocol/src/business.mjs';
 import { base64url, canonical, fields, unbase64url, uuid, utf8 } from '../../../packages/protocol/src/encoding.mjs';
 import { generateTotp } from '../../../packages/protocol/src/totp.mjs';
+import { openQuick, sealQuick, validateQuick } from './quick.mjs';
 
 const MAX_BYTES = 1024 * 1024;
+const NO_IDLE_LOCK = 30 * 86400000;
 const defaults = () => ({ version: 1, account: null, auth: null, backup: null, candidate: null, refreshUncertain: false,
   preferences: { idleMinutes: 5, backgroundSeconds: 0, theme: 'system' },
   sync: { status: 'none', lastSuccessAt: null, observedRevision: null, failures: 0, nextAttempt: 0 } });
@@ -49,7 +51,7 @@ export class ReaderController {
     if (stored) {
       fields(stored, Object.keys(defaults()));
       const p = stored.preferences;
-      fail([1, 5, 15].includes(p.idleMinutes) && [0, 30, -1].includes(p.backgroundSeconds) && ['system', 'light', 'dark'].includes(p.theme),
+      fail([0, 1, 5, 15].includes(p.idleMinutes) && [0, 30, -1].includes(p.backgroundSeconds) && ['system', 'light', 'dark'].includes(p.theme),
         'invalid_state', '本机锁定设置损坏，请重新安装扩展或清除其数据');
       if (stored.account) { apiOrigin(stored.account.origin); username(stored.account.username); uuid(stored.account.userId); }
       if (stored.auth) {
@@ -76,6 +78,9 @@ export class ReaderController {
         case 'google-complete': return this.googleComplete(value.origin);
         case 'google-cancel': await this.storage.session.remove('googleLogin'); return this.status();
         case 'unlock': return this.unlock(value);
+        case 'quick-enable': return this.quickEnable(value);
+        case 'quick-unlock': return this.unlock({ secret: value.secret });
+        case 'quick-disable': await this.storage.local.remove('quick'); return this.status();
         case 'list': return this.list(value);
         case 'copy': return this.copy(value);
         case 'touch': return this.touch();
@@ -91,6 +96,26 @@ export class ReaderController {
     };
     const result = this.tail.then(run, run); this.tail = result.catch(() => {}); return result;
   }
+  idleSpan() { return this.state.preferences.idleMinutes ? this.state.preferences.idleMinutes * 60000 : NO_IDLE_LOCK; }
+  async quickState() {
+    const value = (await this.storage.local.get('quick')).quick;
+    if (!value) return null;
+    try { validateQuick(value); fail(value.userId === this.state.account?.userId, 'invalid_quick', '快捷解锁与当前账号不一致'); return value; }
+    catch { await this.storage.local.remove('quick'); return null; }
+  }
+  async quickEnable({ credentialId, salt, secret }) {
+    const { vault } = await this.open();
+    const key = unbase64url(secret, 32);
+    try { await this.storage.local.set({ quick: await sealQuick(vault.vmk, { userId: this.state.account.userId, credentialId, salt }, key) }); }
+    finally { key.fill(0); }
+    return this.status();
+  }
+  async quickOpen(encoded, secret) {
+    const quick = await this.quickState(); fail(quick, 'quick_unavailable', '这台电脑还没有开启快捷解锁');
+    const prf = unbase64url(secret, 32); let key;
+    try { key = await openQuick(quick, prf); return await authenticateBackup(encoded, key); }
+    finally { prf.fill(0); key?.fill(0); }
+  }
   invalidate() { this.epoch++; this.opened?.vmk.fill(0); this.opened = null; }
   async clearUnlock() { this.invalidate(); await this.storage.session.remove('unlock'); await this.alarm(null); }
   async unlockState() {
@@ -100,7 +125,7 @@ export class ReaderController {
       fields(value, ['id', 'vmk', 'digest', 'expiresAt', 'lastSeenAt', 'backgroundUntil']); uuid(value.id);
       unbase64url(value.vmk, 32); unbase64url(value.digest, 32);
       fail(Number.isSafeInteger(value.expiresAt) && Number.isSafeInteger(value.lastSeenAt) && value.lastSeenAt > 0
-        && value.expiresAt > value.lastSeenAt && value.expiresAt - value.lastSeenAt <= this.state.preferences.idleMinutes * 60000
+        && value.expiresAt > value.lastSeenAt && value.expiresAt - value.lastSeenAt <= this.idleSpan()
         && (value.backgroundUntil === null || Number.isSafeInteger(value.backgroundUntil)), 'invalid_unlock', '本机解锁状态不正确');
     } catch { await this.clearUnlock(); return null; }
     const now = this.now();
@@ -116,11 +141,13 @@ export class ReaderController {
     const google = await this.pendingGoogle();
     const backup = this.state.backup ? await inspectBackup(this.state.backup) : null;
     const candidate = this.state.candidate ? await inspectBackup(this.state.candidate) : null;
+    const quick = await this.quickState();
     return { account: this.state.account, deviceId: this.state.auth?.device.id ?? null,
       needsLogin: !this.state.auth || this.state.refreshUncertain, googlePending: Boolean(google), unlocked: Boolean(unlock), unlockId: unlock?.id ?? null,
       expiresAt: unlock?.expiresAt ?? null, revision: backup?.revision ?? null, keyGeneration: backup?.keyGeneration ?? null,
       candidateRevision: candidate?.revision ?? null, hasCache: Boolean(backup), hasCandidate: Boolean(candidate),
-      preferences: this.state.preferences, sync: this.state.sync };
+      preferences: this.state.preferences, sync: this.state.sync,
+      quick: quick ? { credentialId: quick.credentialId, salt: quick.salt } : null };
   }
   async network(path, body = null, token = null, origin = this.state.account?.origin) {
     fail(['/v1/auth/login', '/v1/auth/refresh', '/v1/auth/logout', '/v1/vault/head', '/v1/vault/snapshot',
@@ -313,17 +340,18 @@ export class ReaderController {
       throw error;
     }
   }
-  async unlock({ password, cached = false }) {
+  async unlock({ password, cached = false, secret = null }) {
     const encoded = cached ? this.state.backup : this.state.candidate ?? this.state.backup;
     fail(encoded, 'no_cache', '请先登录并拉取保险库');
     const epoch = this.epoch; let opened;
     try {
-      opened = await restoreBackup(encoded, { purpose: 'password', secret: password }); validateVaultEntities(opened.entities);
+      opened = secret === null ? await restoreBackup(encoded, { purpose: 'password', secret: password }) : await this.quickOpen(encoded, secret);
+      validateVaultEntities(opened.entities);
       fail(epoch === this.epoch, 'cancelled', '界面已锁定，请重新解锁');
       const header = await inspectBackup(encoded);
       const now = this.now();
       const value = { id: crypto.randomUUID(), vmk: base64url(opened.vmk), digest: header.digest,
-        expiresAt: now + this.state.preferences.idleMinutes * 60000, lastSeenAt: now, backgroundUntil: null };
+        expiresAt: now + this.idleSpan(), lastSeenAt: now, backgroundUntil: null };
       if (!cached) await this.save({ ...this.state, backup: encoded, candidate: null,
         sync: { ...this.state.sync, status: this.state.sync.status === 'unlock_required' ? 'current' : this.state.sync.status } });
       await this.storage.session.set({ unlock: value });
@@ -332,7 +360,7 @@ export class ReaderController {
       await this.alarm(value.expiresAt); return this.status();
     } catch (error) {
       if (error instanceof ReaderError) throw error;
-      throw new ReaderError('unlock_failed', '解锁失败：密码不正确或密文损坏，原缓存已保留');
+      throw new ReaderError('unlock_failed', secret === null ? '解锁失败：密码不正确或密文损坏，原缓存已保留' : '快捷解锁失败，请输入主密码');
     } finally { opened?.vmk.fill(0); }
   }
   async open() {
@@ -388,7 +416,7 @@ export class ReaderController {
     const unlock = await this.unlockState();
     if (unlock) {
       const now = this.now();
-      unlock.lastSeenAt = now; unlock.expiresAt = now + this.state.preferences.idleMinutes * 60000; unlock.backgroundUntil = null;
+      unlock.lastSeenAt = now; unlock.expiresAt = now + this.idleSpan(); unlock.backgroundUntil = null;
       await this.storage.session.set({ unlock }); await this.alarm(unlock.expiresAt);
     }
     return this.status();
@@ -411,7 +439,7 @@ export class ReaderController {
   }
   async preferences(value) {
     fields(value, ['idleMinutes', 'backgroundSeconds', 'theme']);
-    fail([1, 5, 15].includes(value.idleMinutes) && [0, 30, -1].includes(value.backgroundSeconds)
+    fail([0, 1, 5, 15].includes(value.idleMinutes) && [0, 30, -1].includes(value.backgroundSeconds)
       && ['system', 'light', 'dark'].includes(value.theme), 'invalid_preferences', '本机设置不正确');
     await this.clearUnlock(); await this.save({ ...this.state, preferences: value }); return this.status();
   }
@@ -424,6 +452,6 @@ export class ReaderController {
   }
   async forget({ confirmed }) {
     fail(confirmed === true, 'confirmation', '请确认清除本机缓存与登录状态');
-    await this.logout(); await this.storage.local.remove('reader'); this.state = defaults(); return this.status();
+    await this.logout(); await this.storage.local.remove('reader'); await this.storage.local.remove('quick'); this.state = defaults(); return this.status();
   }
 }

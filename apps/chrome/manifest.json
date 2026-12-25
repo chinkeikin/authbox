@@ -7,6 +7,7 @@
   "permissions": [
     "storage",
     "alarms",
+    "idle",
     "clipboardWrite"
   ],
   "host_permissions": [

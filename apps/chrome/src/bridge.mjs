@@ -43,6 +43,9 @@ export function startBackground(request = (input, options) => fetch(input, optio
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'authbox-lock') ready.then(() => controller.dispatch('status')).catch(() => {});
   });
+  chrome.idle.onStateChanged.addListener((state) => {
+    if (state === 'locked') { controller.invalidate(); ready.then(() => controller.dispatch('lock')).catch(() => {}); }
+  });
   chrome.runtime.onStartup.addListener(() => { controller.invalidate(); ready.then(() => controller.dispatch('lock')).catch(() => {}); });
   chrome.runtime.onInstalled.addListener(() => { controller.invalidate(); ready.then(() => controller.dispatch('lock')).catch(() => {}); });
 }

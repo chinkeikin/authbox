@@ -1,4 +1,8 @@
+import { base64url, unbase64url } from '../../../packages/protocol/src/encoding.mjs';
+
 const root = document.querySelector('#app');
+const popup = new URL(location.href).searchParams.has('popup');
+const hello = new URL(location.href).searchParams.has('hello');
 const element = (tag, text, className) => {
   const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node;
 };
@@ -10,7 +14,14 @@ const field = (label, type, name) => {
   const input = element('input'); input.type = type; input.name = name; input.id = name; input.required = true;
   input.autocomplete = type === 'password' ? 'off' : 'username'; wrapper.append(input); return { wrapper, input };
 };
-let status = null; let busy = false; let epoch = 0; let active = false; let port; let rendering = false; let nextSync = 0; let lastTouch = 0;
+const icon = (path) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+  const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path'); shape.setAttribute('d', path); svg.append(shape); return svg;
+};
+const iconButton = (label, path, action) => {
+  const node = button(undefined, action, 'icon'); node.title = label; node.setAttribute('aria-label', label); node.append(icon(path)); return node;
+};
+let status = null; let busy = false; let verifying = false; let epoch = 0; let active = false; let port; let rendering = false; let nextSync = 0; let lastTouch = 0;
 let googleEnabled = false;
 let filters = { query: '', group: 'all', tag: 'all', favorites: null, limit: 50 }; let listingId = null; let selectionKey = '';
 const call = async (type, value) => {
@@ -23,13 +34,14 @@ const announce = (text = '', bad = false) => { banner.textContent = text; banner
 const heading = element('header');
 const brand = element('div', undefined, 'brand'); brand.append(element('span', 'A', 'mark'), element('h1', 'AuthBox'), element('span', '只读', 'badge'));
 const actions = element('div', undefined, 'actions');
-const expand = button('完整窗口', () => chrome.runtime.openOptionsPage(), 'quiet'); expand.id = 'expand';
-const lock = button('锁定', () => { hide(); call('lock').then(() => announce('已锁定保险库'), () => announce('正在锁定，请重新打开窗口', true)).finally(refresh); }); lock.id = 'lock';
-actions.append(expand, lock); heading.append(brand, actions);
+const expand = iconButton('完整窗口', 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6', () => chrome.runtime.openOptionsPage()); expand.id = 'expand';
+const openSettings = iconButton('本机设置', 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 5v4 M8 15v4', () => { settings.open = true; settings.scrollIntoView({ block: 'start' }); });
+const lock = iconButton('锁定', 'M6 11h12v9H6z M8 11V8a4 4 0 0 1 8 0v3', () => { hide(); call('lock').then(() => announce('已锁定保险库'), () => announce('正在锁定，请重新打开窗口', true)).finally(refresh); }); lock.id = 'lock';
+actions.append(lock, openSettings, expand); heading.append(brand, actions);
 const identity = element('p', '', 'identity'); identity.id = 'identity';
 const syncBar = element('div', undefined, 'sync-bar');
 const syncText = element('span'); syncText.id = 'sync-status';
-const syncButton = button('刷新同步', () => synchronize(true)); syncButton.id = 'sync'; syncBar.append(syncText, syncButton);
+const syncButton = iconButton('刷新同步', 'M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7', () => synchronize(true)); syncButton.id = 'sync'; syncBar.append(syncText, syncButton);
 const loginForm = element('form', undefined, 'panel'); loginForm.id = 'login-form';
 const accountField = field('平台账号', 'text', 'username'); accountField.input.pattern = '[a-z][a-z0-9_]{2,31}'; accountField.input.maxLength = 32;
 const loginField = field('平台登录密码', 'password', 'login-password'); loginField.input.maxLength = 256;
@@ -62,7 +74,27 @@ const cached = element('input'); cached.type = 'checkbox'; cached.id = 'cached';
 const cachedLabel = element('label', undefined, 'check'); cachedLabel.append(cached, element('span', '使用已验证的离线缓存'));
 const candidateText = element('p', '', 'muted'); candidateText.id = 'candidate';
 const unlockButton = element('button', '解锁', 'primary'); unlockButton.type = 'submit';
-unlockForm.append(element('h2', '输入主密码'), candidateText, vaultField.wrapper, cachedLabel, unlockButton);
+const prf = (credential) => credential.getClientExtensionResults().prf;
+async function helloSecret(quick) {
+  const credential = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000, userVerification: 'required',
+    allowCredentials: [{ type: 'public-key', id: unbase64url(quick.credentialId, 1, 1023), transports: ['internal'] }],
+    extensions: { prf: { eval: { first: unbase64url(quick.salt, 32) } } } } });
+  const first = prf(credential)?.results?.first;
+  if (!first) throw new Error('这台电脑的 Windows Hello 不支持密钥派生，无法快捷解锁');
+  return base64url(new Uint8Array(first));
+}
+async function verified(operation) {
+  verifying = true;
+  try { return await operation(); }
+  catch (error) { throw error.name === 'NotAllowedError' ? new Error('Windows Hello 验证未完成') : error; }
+  finally { verifying = false; visibility(); }
+}
+const quickUnlock = button('使用 Windows Hello 解锁', () => {
+  if (popup) { chrome.windows.create({ url: chrome.runtime.getURL('index.html?hello=1'), type: 'popup', width: 440, height: 680 }); window.close(); return; }
+  run(async () => { await call('quick-unlock', { secret: await verified(() => helloSecret(status.quick)) }); filters.limit = 50; }, '保险库已解锁');
+}, 'primary'); quickUnlock.id = 'quick-unlock';
+const divider = element('p', '或输入主密码', 'divider');
+unlockForm.append(element('h2', '解锁保险库'), candidateText, quickUnlock, divider, vaultField.wrapper, cachedLabel, unlockButton);
 unlockForm.addEventListener('submit', (event) => {
   event.preventDefault(); let password = vaultField.input.value; vaultField.input.value = '';
   run(async () => { const result = await call('unlock', { password, cached: cached.checked }); password = ''; filters.limit = 50; return result; }, '保险库已解锁');
@@ -70,16 +102,17 @@ unlockForm.addEventListener('submit', (event) => {
 const sleeping = element('p', '窗口未激活，验证码已隐藏。', 'panel'); sleeping.id = 'sleeping';
 const vault = element('section'); vault.id = 'vault';
 const controls = element('div', undefined, 'controls');
-const search = element('input'); search.type = 'search'; search.id = 'search'; search.placeholder = '搜索平台、账号、备注或标签'; search.setAttribute('aria-label', '搜索账号'); search.maxLength = 1024; search.autocomplete = 'off';
+const searchBox = element('div', undefined, 'search'); searchBox.append(icon('M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M20 20l-4-4'));
+const search = element('input'); search.type = 'search'; search.id = 'search'; search.placeholder = '搜索账号、备注或标签'; search.setAttribute('aria-label', '搜索账号'); search.maxLength = 1024; search.autocomplete = 'off';
 const favorite = button('收藏', () => { filters.favorites = true; filters.limit = 50; refresh(); }); favorite.id = 'favorites';
 const all = button('全部', () => { filters.favorites = false; filters.limit = 50; refresh(); }); all.id = 'all';
 const group = element('select'); group.id = 'group'; group.setAttribute('aria-label', '分组筛选');
 const tag = element('select'); tag.id = 'tag'; tag.setAttribute('aria-label', '标签筛选');
-controls.append(search, favorite, all, group, tag);
+searchBox.append(search); controls.append(all, favorite, group, tag);
 const count = element('p', '', 'muted'); count.id = 'count';
 const accounts = element('div', undefined, 'accounts'); accounts.id = 'accounts';
-const more = button('显示更多', () => { filters.limit = Math.min(10000, filters.limit + 50); refresh(); }); more.id = 'more';
-vault.append(controls, count, accounts, more);
+const more = button('显示更多', () => { filters.limit = Math.min(10000, filters.limit + 50); refresh(); }); more.id = 'more'; more.hidden = true;
+vault.append(searchBox, controls, accounts, more, count);
 search.addEventListener('input', () => { filters.query = search.value; filters.limit = 50; refresh(); });
 group.addEventListener('change', () => { filters.group = group.value; filters.limit = 50; refresh(); });
 tag.addEventListener('change', () => { filters.tag = tag.value; filters.limit = 50; refresh(); });
@@ -89,16 +122,38 @@ function selectSetting(label, id, choices) {
   for (const [value, name] of choices) { const option = element('option', name); option.value = String(value); select.append(option); }
   wrapper.append(element('span', label), select); settings.append(wrapper); return select;
 }
-const idle = selectSetting('闲置后锁定', 'idle', [[1, '1 分钟'], [5, '5 分钟'], [15, '15 分钟']]);
-const background = selectSetting('离开所有窗口后锁定', 'background', [[0, '立即'], [30, '30 秒'], [-1, '按闲置期限']]);
+const idle = selectSetting('闲置后锁定', 'idle', [[0, '不按闲置锁定（仅电脑锁屏时）'], [1, '1 分钟'], [5, '5 分钟'], [15, '15 分钟']]);
+const background = selectSetting('离开所有窗口后锁定', 'background', [[0, '立即'], [30, '30 秒'], [-1, '与上一项相同']]);
+idle.addEventListener('change', () => { if (idle.value === '0') background.value = '-1'; });
 const theme = selectSetting('外观', 'theme', [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]);
 const apply = button('保存本机设置并锁定', () => run(() => call('preferences', { idleMinutes: Number(idle.value), backgroundSeconds: Number(background.value), theme: theme.value }), '本机设置已保存，保险库已锁定')); apply.id = 'apply-settings';
+const quickToggle = button('', () => {
+  if (status.quick) { run(() => call('quick-disable'), '已关闭 Windows Hello 快捷解锁'); return; }
+  if (popup) { chrome.runtime.openOptionsPage(); return; }
+  run(async () => {
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const value = await verified(async () => {
+      const credential = await navigator.credentials.create({ publicKey: { rp: { name: 'AuthBox' }, challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000,
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: status.account.username, displayName: 'AuthBox 快捷解锁' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+        extensions: { prf: { eval: { first: salt } } } } });
+      const quick = { credentialId: base64url(new Uint8Array(credential.rawId)), salt: base64url(salt) };
+      const first = prf(credential)?.results?.first;
+      if (first) return { ...quick, secret: base64url(new Uint8Array(first)) };
+      if (!prf(credential)?.enabled) throw new Error('这台电脑的 Windows Hello 不支持密钥派生，无法开启快捷解锁');
+      return { ...quick, secret: await helloSecret(quick) };
+    });
+    await call('quick-enable', value);
+  }, '已开启 Windows Hello 快捷解锁');
+}); quickToggle.id = 'quick-toggle';
 const device = element('p', '', 'muted'); device.id = 'device';
 const logout = button('退出登录', () => run(async () => {
   hide(); const result = await call('logout'); announce(result.logoutConfirmed ? '已退出登录，保留加密缓存' : '本机会话已清除，云端注销未确认；可在手机撤销该设备'); return result;
 })); logout.id = 'logout';
 const forget = button('清除本机数据', () => confirmation.showModal(), 'danger'); forget.id = 'forget';
-settings.append(apply, device, logout, forget, element('p', '设置只影响这台浏览器。账号、分组、标签和收藏由手机管理；卸载扩展会删除本机缓存。', 'muted'));
+settings.append(apply, quickToggle, element('p', '电脑锁屏时总会锁定，重启浏览器后需要重新解锁。快捷解锁使用 Windows Hello 的 PIN、指纹或人脸，主密码始终可用。', 'muted'),
+  device, logout, forget, element('p', '设置只影响这台浏览器。账号、分组、标签和收藏由手机管理；卸载扩展会删除本机缓存。', 'muted'));
 const source = element('a', '源码与许可'); source.href = 'https://github.com/chinkeikin/authbox'; source.target = '_blank'; source.rel = 'noopener noreferrer'; settings.append(source);
 const confirmation = element('dialog'); confirmation.id = 'forget-dialog';
 const confirmed = element('input'); confirmed.type = 'checkbox'; confirmed.id = 'forget-confirmed';
@@ -107,8 +162,9 @@ const confirmForget = button('确认清除', () => { if (confirmed.checked) { co
 confirmed.addEventListener('change', () => { confirmForget.disabled = !confirmed.checked; });
 confirmation.append(element('h2', '清除本机数据'), element('p', '云端保险库不会被修改。重新取码需要登录并下载，或使用其他已有设备。'), confirmationLabel, confirmForget, button('取消', () => confirmation.close()));
 confirmation.addEventListener('close', () => { confirmed.checked = false; confirmForget.disabled = true; });
-root.replaceChildren(heading, identity, syncBar, banner, loginForm, unlockForm, sleeping, vault, settings, confirmation);
-if (new URL(location.href).searchParams.has('popup')) document.body.classList.add('popup');
+syncBar.prepend(identity);
+root.replaceChildren(heading, banner, loginForm, unlockForm, sleeping, vault, syncBar, settings, confirmation);
+if (popup) document.body.classList.add('popup');
 
 function hide() {
   epoch++; listingId = null; selectionKey = ''; accounts.replaceChildren(); vault.hidden = true;
@@ -116,7 +172,7 @@ function hide() {
 }
 function setBusy(value) {
   busy = value; root.setAttribute('aria-busy', String(value));
-  for (const node of [loginButton, googleStart, googleComplete, googleCancel, unlockButton, syncButton, apply, logout, forget]) node.disabled = value;
+  for (const node of [loginButton, googleStart, googleComplete, googleCancel, unlockButton, quickUnlock, quickToggle, syncButton, apply, logout, forget]) node.disabled = value;
 }
 async function run(operation, success = '') {
   if (busy) return; setBusy(true); announce();
@@ -131,7 +187,10 @@ async function synchronize(manual, nested = false) {
 }
 function renderStatus(value) {
   status = value;
-  identity.textContent = `${value.account?.username ?? '未登录'} · ${AUTHBOX_API_ORIGIN}`;
+  identity.textContent = value.account?.username ?? '未登录'; identity.title = AUTHBOX_API_ORIGIN;
+  quickUnlock.hidden = divider.hidden = !value.quick; unlockButton.classList.toggle('primary', !value.quick);
+  quickToggle.hidden = !window.PublicKeyCredential || !(value.quick || value.unlocked);
+  quickToggle.textContent = value.quick ? '关闭 Windows Hello 快捷解锁' : '开启 Windows Hello 快捷解锁';
   accountField.input.readOnly = Boolean(value.account); if (value.account) accountField.input.value = value.account.username;
   loginForm.hidden = !value.needsLogin; unlockForm.hidden = value.unlocked || (!value.hasCache && !value.hasCandidate);
   googleStart.hidden = !googleEnabled || value.googlePending;
@@ -159,14 +218,19 @@ function renderList(value) {
   all.classList.toggle('selected', !value.favorites); all.setAttribute('aria-pressed', String(!value.favorites));
   const key = JSON.stringify([value.groups, value.tags]);
   if (key !== selectionKey) { options(group, value.groups, [['all', '全部分组'], ['none', '未分组']]); options(tag, value.tags, [['all', '全部标签']]); selectionKey = key; }
-  count.textContent = `显示 ${value.rows.length} / ${value.total} 个账号`;
+  count.textContent = `${value.rows.length} / ${value.total} 个账号`;
   const nodes = value.rows.map((row) => {
     const card = element('article', undefined, 'account'); card.dataset.accountId = row.id;
-    const info = element('div', undefined, 'account-info'); info.append(element('h3', `${row.favorite ? '★ ' : ''}${row.title}`), element('p', row.account, 'muted'), element('p', [row.group, ...row.tags].join(' · '), 'muted'));
-    const timer = element('div', undefined, 'timer'); const progress = element('progress'); progress.max = row.period * 1000; progress.value = row.remainingMs;
-    progress.setAttribute('aria-label', '验证码剩余时间'); timer.append(progress, element('span', `${Math.ceil(row.remainingMs / 1000)} 秒`));
-    const code = button(row.code, () => copy(row.id), 'code'); code.setAttribute('aria-label', `复制 ${row.title} 的验证码`); code.dataset.id = row.id;
-    card.append(info, code, timer); return card;
+    const seconds = Math.ceil(row.remainingMs / 1000);
+    const info = element('div', undefined, 'account-info'); const title = element('h3', row.title);
+    if (row.favorite) title.append(element('span', '★', 'star'));
+    info.append(title, element('p', [row.account, row.group === '未分组' ? '' : row.group, ...row.tags.map((name) => `#${name}`)].filter(Boolean).join(' · '), 'muted'));
+    const timer = element('div', String(seconds), 'timer'); timer.classList.toggle('urgent', seconds <= 5);
+    timer.style.setProperty('--left', String(row.remainingMs / (row.period * 1000))); timer.setAttribute('aria-label', `${seconds} 秒后刷新`);
+    const half = Math.ceil(row.code.length / 2);
+    const code = button(undefined, () => copy(row.id), 'code'); code.append(element('span', row.code.slice(0, half)), element('span', row.code.slice(half)));
+    code.classList.toggle('urgent', seconds <= 5); code.setAttribute('aria-label', `复制 ${row.title} 的验证码`); code.title = '点击复制'; code.dataset.id = row.id;
+    info.append(code); card.append(info, timer); return card;
   });
   if (!nodes.length) nodes.push(element('p', '没有匹配的账号。试试“全部”或调整筛选条件。', 'empty'));
   accounts.replaceChildren(...nodes); more.hidden = value.rows.length >= value.total;
@@ -191,6 +255,7 @@ async function copy(id) {
   } catch (error) { announce(error.message, true); await refresh(); }
 }
 function visibility() {
+  if (verifying) return;
   active = document.visibilityState === 'visible' && document.hasFocus(); if (!active) hide();
   try { port?.postMessage({ active }); } catch {} if (active) refresh();
 }
@@ -207,5 +272,5 @@ for (const name of ['pointerdown', 'keydown', 'wheel']) document.addEventListene
 chrome.storage.onChanged.addListener((changes, area) => { if ((area === 'session' && (changes.unlock || changes.googleLogin)) || (area === 'local' && changes.reader)) refresh(); });
 connect();
 setInterval(async () => { if (!active || busy) return; await refresh(); if (status && !status.needsLogin && Date.now() >= nextSync) await synchronize(false); }, 1000);
-refresh().then(() => { if (status && !status.needsLogin) synchronize(false); });
+refresh().then(() => { if (hello && status?.quick && !status.unlocked) quickUnlock.click(); else if (status && !status.needsLogin) synchronize(false); });
 call('google-capability').then((enabled) => { googleEnabled = enabled; passwordLogin.open = !enabled; return refresh(); }, () => {});
